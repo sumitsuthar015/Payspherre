@@ -1,0 +1,19 @@
+{
+  "name": "paysphere-server",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node --env-file=.env --watch src/index.js",
+    "seed": "node --env-file=.env src/seed.js",
+    "test": "node --test",
+    "demo": "node --env-file=.env src/demo.js"
+  },
+  "dependencies": {
+    "bcryptjs": "^3.0.2",
+    "express": "^5.1.0",
+    "jsonwebtoken": "^9.0.2",
+    "mongoose": "^8.9.0",
+    "firebase-admin": "^13.0.0",
+    "redis": "^4.7.0"
+  }
+}

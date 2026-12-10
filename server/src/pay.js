@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import bcrypt from 'bcryptjs';
 import mongoose from 'mongoose';
-import { UpiProfile, Payment } from './models.js';
+import { UpiProfile, Payment, Notification, ScheduledPayment } from './models.js';
 import { allow, str, HttpError } from './auth.js';
 import { redis, attempt } from './redis.js';
 import { isValidPaise, isPin, isBillRef, BILLERS, demoBill } from './lib.js';
@@ -11,7 +11,7 @@ export const pay = Router();
 const DAILY_LIMIT = 10_000_000; // Rs 1,00,000 in paise
 
 // "to" is a UPI ID or a registered 10-digit mobile number
-async function findPayee(to, myId) {
+export async function findPayee(to, myId) {
   let profile;
   if (/^\d{10}$/.test(to)) {
     const c = await bankService.findCustomerByMobile(to);
@@ -29,6 +29,38 @@ pay.post('/lookup', allow('upi'), async (req, res) => {
   await attempt(`lookup:${req.user.id}`, 60);
   const { profile, name } = await findPayee(str(req.body.to, 'to'), req.user.id);
   res.json({ name, upiId: profile.upiId });
+});
+
+pay.get('/scheduled-payments', allow('upi'), async (req, res) => {
+  const rows = await ScheduledPayment.find({ payer: req.user.id }).sort({ runAt: 1 }).limit(100);
+  res.json(rows.map((p) => ({ id: p.id, payeeName: p.payeeName, payeeUpi: p.payeeUpi, amountPaise: p.amountPaise, note: p.note, runAt: p.runAt, status: p.status, reason: p.reason })));
+});
+
+pay.post('/scheduled-payments', allow('upi'), async (req, res) => {
+  await attempt(`schedule:${req.user.id}`, 30);
+  const accountId = str(req.body.accountId, 'accountId');
+  const to = str(req.body.to, 'to');
+  const runAt = new Date(req.body.runAt);
+  if (!Number.isFinite(runAt.getTime()) || runAt.getTime() < Date.now() + 60_000 || runAt.getTime() > Date.now() + 366 * 86_400_000)
+    throw new HttpError(400, 'Choose a date at least one minute from now and within one year');
+  if (!isValidPaise(req.body.amountPaise)) throw new HttpError(400, 'Invalid amount');
+  await checkPin(req.user.id, accountId, req.body.pin);
+  const { profile, name } = await findPayee(to, req.user.id);
+  const note = typeof req.body.note === 'string' ? req.body.note.trim().slice(0, 80) : '';
+  const scheduled = await ScheduledPayment.create({
+    payer: req.user.id, account: accountId, payee: profile.customer, payeeName: name,
+    payeeUpi: profile.upiId, amountPaise: req.body.amountPaise, note, runAt,
+  });
+  res.status(201).json({ id: scheduled.id, runAt: scheduled.runAt });
+});
+
+pay.post('/scheduled-payments/:id/cancel', allow('upi'), async (req, res) => {
+  const scheduled = await ScheduledPayment.findOneAndUpdate(
+    { _id: req.params.id, payer: req.user.id, status: 'pending', runAt: { $gt: new Date() } },
+    { $set: { status: 'cancelled' } }, { new: true },
+  );
+  if (!scheduled) throw new HttpError(409, 'This payment is no longer pending');
+  res.json({ status: scheduled.status });
 });
 
 export async function checkPin(customerId, accountId, pin) {
@@ -58,7 +90,13 @@ export async function settle(res, record, moveMoney) {
         { $group: { _id: null, total: { $sum: '$amountPaise' } } },
       ]).session(session);
       if (!record.self && (today?.total ?? 0) + record.amountPaise > DAILY_LIMIT) throw new HttpError(409, 'Daily limit of Rs 1,00,000 exceeded');
-      await Payment.create([{ ...record, status: 'success' }], { session });
+      const [payment] = await Payment.create([{ ...record, status: 'success' }], { session });
+      if (record.payee && !record.self) {
+        await Notification.create([{
+          user: record.payee, actor: record.payer, type: 'payment',
+          title: 'Money received', body: `${record.payerName} sent you money`, payment: payment.id,
+        }], { session });
+      }
     });
   } catch (e) {
     if (e.code === 11000) return send(res, await Payment.findOne(key));
@@ -146,7 +184,7 @@ pay.get('/history', allow('upi'), async (req, res) => {
   res.json(rows.map((p) => {
     const sent = String(p.payer) === req.user.id;
     return {
-      id: p.id, sent, self: Boolean(p.self), status: p.status, amountPaise: p.amountPaise, note: p.note, at: p.createdAt,
+      id: p.id, sent, self: Boolean(p.self), status: p.status, reason: p.reason, amountPaise: p.amountPaise, note: p.note, at: p.createdAt,
       name: sent ? p.payeeName : p.payerName, upiId: sent ? p.payeeUpi : p.payerUpi,
     };
   }));

@@ -15,6 +15,11 @@ const PEOPLE = [
   ['Neha Verma', '9000000103', 'NILA', 32000],
   ['Kabir Khan', '9000000104', 'SAHY', 12750],
 ];
+const MERCHANTS = [
+  ['Chai Point', '9000000201', 'SAHY', 'Cafe', 'Tea, coffee and quick bites'],
+  ['Mitra Grocers', '9000000202', 'KONK', 'Groceries', 'Everyday grocery store'],
+  ['Metro Recharge', '9000000203', 'NILA', 'Travel', 'Demo transit and recharge counter'],
+];
 // [from, to, rupees, note, days ago]
 const PAYMENTS = [[0, 1, 1450, 'Dinner split', 1], [2, 0, 800, 'Movie tickets', 3], [0, 3, 5000, 'Rent share', 5], [1, 2, 350, 'Cab', 2], [3, 0, 220, 'Snacks', 0]];
 
@@ -57,5 +62,28 @@ if (made.length === PEOPLE.length) {
   }
   for (const who of made) await Account.updateOne({ _id: who.account.id }, { balancePaise: who.balance });
   console.log('Added sample history');
+}
+
+for (const [name, mobile, bankCode, category, description] of MERCHANTS) {
+  let customer = await Customer.findOne({ mobile });
+  if (!customer) customer = await Customer.create({ name, mobile, passwordHash: await bcrypt.hash(DEMO_PASSWORD, 10) });
+  await Customer.updateOne({ _id: customer.id }, { $set: { name, isMerchant: true, merchantCategory: category, merchantDescription: description } });
+  customer.name = name;
+
+  let account = await Account.findOne({ customer: customer.id });
+  if (!account) {
+    const card = newCard();
+    account = await Account.create({
+      customer: customer.id, bankCode, ifsc: ifscFor(bankCode), accountNumber: newAccountNumber(), balancePaise: 0,
+      card: { number: card.number, expiry: card.expiry, cvvHash: await bcrypt.hash(card.cvv, 10) },
+    });
+  }
+  let profile = await UpiProfile.findOne({ customer: customer.id });
+  if (!profile) profile = new UpiProfile({ customer: customer.id, upiId: makeUpiId(name.toLowerCase().replace(/\s+/g, ''), mobile.slice(-4)) });
+  if (!profile.links.some((link) => String(link.account) === String(account.id))) {
+    profile.links.push({ account: account.id, pinHash: await bcrypt.hash(DEMO_PIN, 10) });
+  }
+  await profile.save();
+  console.log('Ready merchant:', name, profile.upiId);
 }
 await mongoose.disconnect();

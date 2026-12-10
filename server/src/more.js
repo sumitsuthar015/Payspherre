@@ -1,6 +1,7 @@
 // Self transfer, pay to bank account, statement, people and messages
 import { Router } from 'express';
-import { UpiProfile, Payment, Message } from './models.js';
+import mongoose from 'mongoose';
+import { UpiProfile, Payment, Message, MoneyRequest, Notification } from './models.js';
 import { allow, str, HttpError } from './auth.js';
 import { attempt } from './redis.js';
 import { isValidPaise } from './lib.js';
@@ -118,6 +119,118 @@ more.post('/chat/:upiId', allow('upi'), async (req, res) => {
   const text = str(req.body.text, 'text').slice(0, 300);
   const peer = await findPeer(req.params.upiId, req.user.id);
   await attempt(`message:${req.user.id}`, 100);
-  await Message.create({ from: req.user.id, to: peer, text });
+  const message = await Message.create({ from: req.user.id, to: peer, text });
+  const { name } = await bankService.getCustomer(req.user.id);
+  await Notification.create({ user: peer, actor: req.user.id, type: 'message', title: 'New message', body: `${name} sent you a message`, message: message.id });
   res.status(201).json({ ok: true });
+});
+
+more.post('/requests', allow('upi'), async (req, res) => {
+  await attempt(`request:${req.user.id}`, 30);
+  const upiId = str(req.body.to, 'to').toLowerCase();
+  const to = await findPeer(upiId, req.user.id);
+  const amountPaise = req.body.amountPaise;
+  if (!isValidPaise(amountPaise)) throw new HttpError(400, 'Enter an amount of at least Rs 1');
+  const note = typeof req.body.note === 'string' ? req.body.note.trim().slice(0, 80) : '';
+  const splitGroup = typeof req.body.splitGroup === 'string' ? req.body.splitGroup.slice(0, 80) : undefined;
+  const request = await MoneyRequest.create({ from: req.user.id, to, amountPaise, note, splitGroup });
+  const { name } = await bankService.getCustomer(req.user.id);
+  await Notification.create({ user: to, actor: req.user.id, type: 'request', title: 'Money requested', body: `${name} requested money from you`, request: request.id });
+  res.status(201).json({ id: request.id });
+});
+
+more.post('/requests/split', allow('upi'), async (req, res) => {
+  await attempt(`request:${req.user.id}`, 30);
+  const shares = req.body.shares;
+  if (!Array.isArray(shares) || shares.length < 1 || shares.length > 10) throw new HttpError(400, 'Choose 1 to 10 people');
+  const seen = new Set();
+  const entries = [];
+  for (const share of shares) {
+    const upiId = str(share?.upiId, 'person').toLowerCase();
+    if (seen.has(upiId)) throw new HttpError(400, 'A person can only be added once');
+    seen.add(upiId);
+    if (!isValidPaise(share.amountPaise)) throw new HttpError(400, 'Invalid split amount');
+    entries.push({ to: await findPeer(upiId, req.user.id), amountPaise: share.amountPaise });
+  }
+  const note = typeof req.body.note === 'string' ? req.body.note.trim().slice(0, 80) : '';
+  const splitGroup = `split-${new mongoose.Types.ObjectId()}`;
+  const { name } = await bankService.getCustomer(req.user.id);
+  const created = await MoneyRequest.create(entries.map((e) => ({ from: req.user.id, to: e.to, amountPaise: e.amountPaise, note, splitGroup })));
+  await Notification.create(created.map((r) => ({ user: r.to, actor: req.user.id, type: 'request', title: 'Split bill request', body: `${name} asked you to split a bill`, request: r.id })));
+  res.status(201).json({ count: created.length });
+});
+
+more.get('/requests', allow('upi'), async (req, res) => {
+  const me = req.user.id;
+  const rows = await MoneyRequest.find({ $or: [{ from: me }, { to: me }] }).sort({ createdAt: -1 }).limit(100);
+  const items = await Promise.all(rows.map(async (r) => {
+    const outgoing = String(r.from) === me;
+    const peerId = outgoing ? r.to : r.from;
+    const [profile, customer] = await Promise.all([
+      UpiProfile.findOne({ customer: peerId }).select('upiId'), bankService.getCustomer(peerId),
+    ]);
+    return { id: r.id, outgoing, status: r.status, amountPaise: r.amountPaise, note: r.note, splitGroup: r.splitGroup, at: r.createdAt, name: customer?.name || 'PaySphere user', upiId: profile?.upiId || '' };
+  }));
+  res.json(items);
+});
+
+more.post('/requests/:id/respond', allow('upi'), async (req, res) => {
+  const action = str(req.body.action, 'action');
+  if (!['accept', 'decline'].includes(action)) throw new HttpError(400, 'Choose accept or decline');
+  const request = await MoneyRequest.findOne({ _id: req.params.id, to: req.user.id, status: 'pending' });
+  if (!request) throw new HttpError(404, 'This request is no longer pending');
+  const { name: actorName } = await bankService.getCustomer(req.user.id);
+  const { name: requesterName } = await bankService.getCustomer(request.from);
+
+  if (action === 'decline') {
+    const updated = await MoneyRequest.findOneAndUpdate({ _id: request.id, to: req.user.id, status: 'pending' }, { status: 'declined' }, { new: true });
+    if (!updated) throw new HttpError(409, 'This request was already answered');
+    await Notification.create({ user: request.from, actor: req.user.id, type: 'request_update', title: 'Request declined', body: `${actorName} declined your request`, request: request.id });
+    return res.json({ status: 'declined' });
+  }
+
+  const accountId = str(req.body.accountId, 'accountId');
+  await checkPin(req.user.id, accountId, req.body.pin);
+  const mine = await UpiProfile.findOne({ customer: req.user.id });
+  const requester = await UpiProfile.findOne({ customer: request.from });
+  if (!requester?.links.length) throw new HttpError(409, "Requester's account is unavailable");
+  const requestId = `request:${request.id}`;
+  let payment;
+  await mongoose.connection.transaction(async (session) => {
+    const locked = await MoneyRequest.findOneAndUpdate(
+      { _id: request.id, to: req.user.id, status: 'pending' }, { status: 'accepted' }, { session, new: true });
+    if (!locked) throw new HttpError(409, 'This request was already answered');
+    const IST = 330 * 60_000;
+    const midnight = new Date(Math.floor((Date.now() + IST) / 86_400_000) * 86_400_000 - IST);
+    const [today] = await Payment.aggregate([
+      { $match: { payer: new mongoose.Types.ObjectId(req.user.id), status: 'success', self: { $ne: true }, createdAt: { $gte: midnight } } },
+      { $group: { _id: null, total: { $sum: '$amountPaise' } } },
+    ]).session(session);
+    if ((today?.total ?? 0) + request.amountPaise > 10_000_000) throw new HttpError(409, 'Daily limit of Rs 1,00,000 exceeded');
+    await bankService.transfer({
+      fromId: accountId, toId: requester.links[0].account, amountPaise: request.amountPaise,
+      fromNote: `Request paid to ${requesterName}`, toNote: `Request received from ${actorName}`,
+    }, session);
+    [payment] = await Payment.create([{
+      payer: req.user.id, payee: request.from, payerName: actorName, payeeName: requesterName,
+      payerUpi: mine.upiId, payeeUpi: requester.upiId, amountPaise: request.amountPaise,
+      note: request.note, status: 'success', requestId,
+    }], { session, ordered: true });
+    await Notification.create([{
+      user: request.from, actor: req.user.id, type: 'request_update', title: 'Request paid', body: `${actorName} paid your request`, request: request.id,
+    }, {
+      user: request.from, actor: req.user.id, type: 'payment', title: 'Money received', body: `${actorName} sent you money`, payment: payment.id,
+    }], { session, ordered: true });
+  });
+  res.json({ status: 'accepted', paymentId: payment.id });
+});
+
+more.get('/notifications', allow('upi'), async (req, res) => {
+  const rows = await Notification.find({ user: req.user.id }).sort({ createdAt: -1 }).limit(40);
+  res.json(rows.map((n) => ({ id: n.id, type: n.type, title: n.title, body: n.body, requestId: n.request ? String(n.request) : null, read: Boolean(n.readAt), at: n.createdAt })));
+});
+
+more.post('/notifications/read', allow('upi'), async (req, res) => {
+  await Notification.updateMany({ user: req.user.id, readAt: { $exists: false } }, { $set: { readAt: new Date() } });
+  res.json({ ok: true });
 });

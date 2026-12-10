@@ -10,11 +10,11 @@ export default function Chat({ token, person, logout, onPay, close }) {
   const path = `/upi/chat/${encodeURIComponent(person.upiId)}`;
   const load = useCallback(async () => setItems(await api(path, { token })), [path, token]);
 
-  // Checks for new messages every 5 seconds
   useEffect(() => {
     run(load);
-    const timer = setInterval(() => run(load), 5000);
-    return () => clearInterval(timer);
+    const onLive = (event) => { if (event.detail?.type === 'message' || event.detail?.type === 'payment') run(load); };
+    window.addEventListener('paysphere:live', onLive);
+    return () => window.removeEventListener('paysphere:live', onLive);
   }, [load]);
   useEffect(() => { bottom.current?.scrollIntoView(); }, [items.length]);
 

@@ -53,7 +53,37 @@ b.in, td.in { color: #047857; }
 .statement-inner { max-width: 760px; margin: 0 auto; display: flex; flex-direction: column; gap: 12px; }
 .statement-inner .stat-row { margin: 0; }
 .filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.admin-panel { max-width: 100%; }
+.admin-panel .search { margin: 0; }
+.admin-panel td .badge { margin-left: 6px; }
+.edit-customer { margin: 12px 0 0; border-color: #b9d8d3; }
+.edit-customer label, .fd-form label { display: flex; flex-direction: column; gap: 5px; color: #435250; font-size: .85rem; }
+.audit-list li { align-items: flex-start; }
+.audit-list li > span { display: flex; flex-direction: column; gap: 3px; }
+.audit-list small { color: #5d6f6c; }
+.fd-section { display: flex; flex-direction: column; gap: 12px; }
+.fd-intro { background: #eaf5f3; border: 1px solid #cde2de; border-radius: 16px; padding: 14px 16px; }
+.fd-intro p { color: #526461; font-size: .84rem; margin-top: 5px; }
+.fd-grid { grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); }
+.fd-card { margin: 0; }
+.fd-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.fd-fields label:last-child { grid-column: 1 / -1; }
+.fd-form { margin: 0; }
+.fd-form h3 { margin: 0; }
+.fd-form > button { margin: 0; }
 .table-wrap { overflow-x: auto; background: #fff; border: 1px solid #d8e2e0; border-radius: 14px; }
+html[data-theme="dark"] body { background: #101716; color: #e7efed; }
+html[data-theme="dark"] header, html[data-theme="dark"] .top { color: #9ce4d8; }
+html[data-theme="dark"] .card, html[data-theme="dark"] .stat, html[data-theme="dark"] .table-wrap,
+html[data-theme="dark"] .list, html[data-theme="dark"] nav, html[data-theme="dark"] .list > *,
+html[data-theme="dark"] button.item, html[data-theme="dark"] button.tile { background: #192321; color: #e7efed; border-color: #344541; }
+html[data-theme="dark"] input, html[data-theme="dark"] select { background: #192321; color: #e7efed; border-color: #455752; }
+html[data-theme="dark"] .muted, html[data-theme="dark"] small, html[data-theme="dark"] dt,
+html[data-theme="dark"] .list small, html[data-theme="dark"] .item small { color: #a5b7b2; }
+html[data-theme="dark"] .tabs button, html[data-theme="dark"] button.ghost, html[data-theme="dark"] button.chip,
+html[data-theme="dark"] .chip { background: #22312e; color: #e7efed; border-color: #455752; }
+html[data-theme="dark"] .statement-page { background: #101716; }
+html[data-theme="dark"] .fd-intro { background: #1b302c; border-color: #344541; }
 table { width: 100%; border-collapse: collapse; font-size: .85rem; }
 th, td { padding: 10px; text-align: left; border-bottom: 1px solid #e6eceb; white-space: nowrap; }
 td:nth-child(2) { white-space: normal; min-width: 150px; }

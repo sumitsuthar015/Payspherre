@@ -1,12 +1,13 @@
 import Icon from './Icon.jsx';
 import { Rows } from './History.jsx';
+import MerchantList from './MerchantList.jsx';
 
 export const initialsOf = (name) => name.split(' ').map((w) => w[0]).slice(0, 2).join('').toUpperCase();
 
 const ACTIONS = [['To mobile', 'phone', true], ['To bank', 'bank', true], ['To self', 'swap', true], ['UPI ID', 'at', true]];
 const BILLS = [['mobile', 'Mobile', 'phone'], ['electricity', 'Electricity', 'bolt'], ['fastag', 'FASTag', 'car'], ['broadband', 'Broadband', 'wifi']];
 
-export default function Home({ upiId, account, history, people, onTransfer, onBalance, onScan, onSend, onPerson, onHistory, onBill, onAllBills, onAllPeople }) {
+export default function Home({ upiId, account, history, people, merchants, onTransfer, onBalance, onScan, onSend, onPerson, onHistory, onBill, onAllBills, onAllPeople, onMoney, onMerchantPay }) {
   return (
     <>
       <div className="row">
@@ -40,6 +41,25 @@ export default function Home({ upiId, account, history, people, onTransfer, onBa
       <div className="grid">
         {BILLS.map(([type, label, icon]) => <button key={type} className="tile" onClick={() => onBill(type)}><i className="bubble"><Icon name={icon} /></i>{label}</button>)}
       </div>
+      <MerchantList merchants={merchants} onPay={onMerchantPay} />
+      <section className="money-tools">
+        <div className="money-tools-head">
+          <span><b>Money tools</b><small>Make shared payments easier</small></span>
+          <button onClick={() => onMoney('activity')}>Requests <Icon name="next" /></button>
+        </div>
+        <div className="money-tools-grid">
+          <button className="money-action" onClick={() => onMoney('request')}>
+            <i className="bubble"><Icon name="down" /></i>
+            <span><b>Request money</b><small>Ask a friend to pay</small></span>
+            <Icon name="next" />
+          </button>
+          <button className="money-action" onClick={() => onMoney('split')}>
+            <i className="bubble"><Icon name="people" /></i>
+            <span><b>Split a bill</b><small>Share an expense</small></span>
+            <Icon name="next" />
+          </button>
+        </div>
+      </section>
       <div className="row"><h2>Recent activity</h2><button className="chip" onClick={onHistory}>History</button></div>
       <Rows rows={history.slice(0, 4)} />
     </>

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, rupees, useRun, formData, Header } from './ui.jsx';
 import StatementView from './StatementView.jsx';
+import FixedDeposits from './FixedDeposits.jsx';
 
 export default function Bank() {
   const [token, setToken] = useState(sessionStorage.getItem('customer'));
@@ -115,6 +116,7 @@ function Accounts({ token, logout }) {
           </div>
         </section>
       ))}
+      {accounts.length > 0 && <FixedDeposits token={token} accounts={accounts} logout={logout} onChanged={load} />}
       {free.length > 0 && (
         <section className="card">
           <h2>Open an account</h2>

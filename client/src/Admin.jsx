@@ -22,7 +22,7 @@ function Login({ onLogin }) {
       <Header title="Bank staff" />
       <form className="card" onSubmit={submit}>
         <h2>Staff log in</h2>
-        <input name="username" placeholder="employee1 or manager1" required />
+        <input name="username" placeholder="Staff username" required />
         <input name="password" type="password" placeholder="Password" required />
         {error && <p className="error">{error}</p>}
         <button>Log in</button>
@@ -34,14 +34,21 @@ function Login({ onLogin }) {
 function Dashboard({ token, role, logout }) {
   const [accounts, setAccounts] = useState([]);
   const [deposits, setDeposits] = useState([]);
+  const [customers, setCustomers] = useState([]);
+  const [staff, setStaff] = useState([]);
+  const [audit, setAudit] = useState([]);
+  const [reports, setReports] = useState([]);
+  const [editingCustomer, setEditingCustomer] = useState(null);
   const [tab, setTab] = useState('requests');
   const [query, setQuery] = useState('');
   const [statement, setStatement] = useState(null);
   const [error, run] = useRun(logout);
 
   const load = useCallback(async () => {
-    setAccounts(await api('/admin/accounts', { token }));
-    setDeposits(await api('/admin/deposits', { token }));
+    const [allAccounts, allDeposits, allCustomers] = await Promise.all([
+      api('/admin/accounts', { token }), api('/admin/deposits', { token }), api('/admin/customers', { token }),
+    ]);
+    setAccounts(allAccounts); setDeposits(allDeposits); setCustomers(allCustomers);
   }, [token]);
   useEffect(() => { run(load); }, [load]);
 
@@ -63,9 +70,32 @@ function Dashboard({ token, role, logout }) {
     ledger: await api(`/admin/accounts/${a._id}/statement`, { token }),
   }));
 
+  const openAdminTab = (next) => {
+    setTab(next);
+    if (next === 'staff') run(async () => setStaff(await api('/admin/staff', { token })));
+    if (next === 'audit') run(async () => setAudit(await api('/admin/audit', { token })));
+    if (next === 'reports') run(async () => setReports(await api('/admin/reports/daily?days=14', { token })));
+  };
+  const saveCustomer = (e) => {
+    const values = formData(e);
+    run(async () => {
+      await api(`/admin/customers/${editingCustomer.id}/update`, { token, body: values });
+      setEditingCustomer(null); await load();
+    });
+  };
+  const createStaff = (e) => {
+    const values = formData(e);
+    const form = e.target;
+    run(async () => {
+      await api('/admin/staff', { token, body: values });
+      form.reset(); setStaff(await api('/admin/staff', { token }));
+    });
+  };
+
   const pending = deposits.filter((d) => d.status === 'pending').length;
   const shown = accounts.filter((a) =>
     `${a.customer?.name} ${a.customer?.mobile} ${a.accountNumber}`.toLowerCase().includes(query.toLowerCase()));
+  const shownCustomers = customers.filter((c) => `${c.name} ${c.mobile}`.toLowerCase().includes(query.toLowerCase()));
 
   return (
     <main className="bank-app wide">
@@ -76,8 +106,14 @@ function Dashboard({ token, role, logout }) {
         <div className="stat"><small>Pending requests</small><b>{pending}</b></div>
       </div>
       <div className="tabs">
-        <button className={tab === 'requests' ? 'on' : ''} onClick={() => setTab('requests')}>Deposit requests</button>
-        <button className={tab === 'accounts' ? 'on' : ''} onClick={() => setTab('accounts')}>Accounts</button>
+        <button className={tab === 'requests' ? 'on' : ''} onClick={() => openAdminTab('requests')}>Deposit requests</button>
+        <button className={tab === 'accounts' ? 'on' : ''} onClick={() => openAdminTab('accounts')}>Accounts</button>
+        <button className={tab === 'customers' ? 'on' : ''} onClick={() => openAdminTab('customers')}>Customers</button>
+        <button className={tab === 'reports' ? 'on' : ''} onClick={() => openAdminTab('reports')}>Daily reports</button>
+        {role === 'manager' && <>
+          <button className={tab === 'staff' ? 'on' : ''} onClick={() => openAdminTab('staff')}>Staff</button>
+          <button className={tab === 'audit' ? 'on' : ''} onClick={() => openAdminTab('audit')}>Audit log</button>
+        </>}
         <button onClick={() => run(load)}>↻ Refresh</button>
       </div>
       {error && <p className="error">{error}</p>}
@@ -134,6 +170,48 @@ function Dashboard({ token, role, logout }) {
             ))}
           </div>
         </>
+      )}
+      {tab === 'customers' && (
+        <section className="card admin-panel">
+          <div className="bar"><h2>Customers</h2><span className="badge">{customers.length}</span></div>
+          <input className="search" placeholder="Search customer name or mobile" value={query} onChange={(e) => setQuery(e.target.value)} />
+          <div className="table-wrap"><table><thead><tr><th>Name</th><th>Mobile</th><th>Accounts</th><th>Joined</th>{role === 'manager' && <th>Action</th>}</tr></thead>
+            <tbody>{shownCustomers.map((c) => <tr key={c.id}><td>{c.name}{c.isMerchant && <small className="badge">Merchant</small>}</td><td>{c.mobile}</td><td>{c.accountCount}</td><td>{new Date(c.createdAt).toLocaleDateString('en-IN')}</td>{role === 'manager' && <td><button className="ghost" onClick={() => setEditingCustomer(c)}>Edit</button></td>}</tr>)}</tbody>
+          </table></div>
+          {editingCustomer && <form className="card edit-customer" onSubmit={saveCustomer}>
+            <div className="bar"><h2>Edit customer</h2><button type="button" className="ghost" onClick={() => setEditingCustomer(null)}>Close</button></div>
+            <label>Name<input name="name" defaultValue={editingCustomer.name} maxLength={80} required /></label>
+            <label>Mobile<input name="mobile" defaultValue={editingCustomer.mobile} inputMode="numeric" pattern="\d{10}" required /></label>
+            <button>Save customer</button>
+          </form>}
+        </section>
+      )}
+      {tab === 'reports' && (
+        <section className="card admin-panel">
+          <div className="bar"><h2>Daily deposits &amp; transactions</h2><button className="ghost" onClick={() => run(async () => setReports(await api('/admin/reports/daily?days=14', { token })))}>Refresh</button></div>
+          <div className="table-wrap"><table><thead><tr><th>Date</th><th>Deposits</th><th>Deposit total</th><th>Transactions</th><th>Successful</th><th>Failed</th><th>Sent total</th></tr></thead>
+            <tbody>{reports.map((r) => <tr key={r.date}><td>{new Date(`${r.date}T00:00:00`).toLocaleDateString('en-IN')}</td><td>{r.depositCount}</td><td>{rupees(r.depositsPaise)}</td><td>{r.transactionCount}</td><td>{r.successfulCount}</td><td>{r.failedCount}</td><td>{rupees(r.transactionPaise)}</td></tr>)}</tbody>
+          </table></div>
+        </section>
+      )}
+      {tab === 'staff' && role === 'manager' && (
+        <>
+          <form className="card" onSubmit={createStaff}>
+            <h2>Create staff account</h2>
+            <input name="username" placeholder="Username" minLength={3} maxLength={30} required />
+            <input name="password" type="password" placeholder="Temporary password (8+ characters)" minLength={8} required />
+            <select name="role" defaultValue="employee"><option value="employee">Employee</option><option value="manager">Manager</option></select>
+            <button>Create staff</button>
+          </form>
+          <section className="card"><h2>Staff users</h2><ul>{staff.map((s) => <li key={s._id}><span><b>{s.username}</b><small>Created {new Date(s.createdAt).toLocaleDateString('en-IN')}</small></span><span className="badge">{s.role}</span></li>)}</ul></section>
+        </>
+      )}
+      {tab === 'audit' && role === 'manager' && (
+        <section className="card"><div className="bar"><h2>Manager audit log</h2><button className="ghost" onClick={() => run(async () => setAudit(await api('/admin/audit', { token })))}>Refresh</button></div>
+          {audit.length === 0 ? <p className="muted">No staff actions recorded yet</p> : <ul className="audit-list">{audit.map((item) => <li key={item._id}>
+            <span><b>{item.summary}</b><small>{item.actor?.username} · {new Date(item.createdAt).toLocaleString('en-IN')}</small><small>{item.action} · {item.entityType} {item.entityId}</small></span>
+          </li>)}</ul>}
+        </section>
       )}
       {statement && <StatementView {...statement} close={() => setStatement(null)} />}
     </main>

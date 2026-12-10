@@ -15,6 +15,8 @@ const PATHS = {
   up: 'M12 20V5M6 11l6-6 6 6',
   alert: 'M12 3a9 9 0 100 18 9 9 0 000-18zM12 7v6M12 16.500h.01',
   bell: 'M6 16v-5a6 6 0 0112 0v5l2 2H4zM10 21h4',
+  people: 'M16 21v-2a4 4 0 00-4-4H8a4 4 0 00-4 4v2M10 11a4 4 0 100-8 4 4 0 000 8zM20 21v-2a4 4 0 00-3-3.870M16 3.130a4 4 0 010 7.750',
+  calendar: 'M8 3v4M16 3v4M4 9h16M5 5h14a1 1 0 011 1v13H4V6a1 1 0 011-1zM8 13h3M8 16h3',
   qr: 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h2v2h-2zM18 18h2v2h-2zM18 14h2M14 18v2',
   pin: 'M3 6h18v12H3zM7 10h.01M12 10h.01M17 10h.01M8 14h8',
   repeat: 'M5 11a7 7 0 0112-4l2 2M19 4v5h-5M19 13a7 7 0 01-12 4l-2-2M5 20v-5h5',
@@ -30,6 +32,7 @@ const PATHS = {
   tv: 'M4 5h16v11H4zM9 20h6M12 16v4',
   drop: 'M12 3s6 7 6 11a6 6 0 01-12 0c0-4 6-11 6-11z',
   lock: 'M6 11h12v9H6zM8 11V8a4 4 0 018 0v3',
+  sliders: 'M4 6h9M17 6h3M4 12h3M11 12h9M4 18h9M17 18h3M13 4v4M7 10v4M13 16v4',
 };
 
 export default function Icon({ name }) {

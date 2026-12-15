@@ -92,3 +92,28 @@ td:nth-child(2) { white-space: normal; min-width: 150px; }
   .statement-page { position: static; background: #fff; padding: 0; }
   .table-wrap { overflow: visible; border: 0; }
 }
+
+/* ---------- Bank and staff pages: motion and polish ---------- */
+.bank-app > .card, .bank-app > .welcome, .account-grid > .card, main > .card {
+  animation: rise .5s cubic-bezier(.2, .75, .25, 1) both;
+  box-shadow: 0 9px 24px rgb(29 73 68 / .06);
+}
+.account-grid > :nth-child(2) { animation-delay: 60ms; }
+.account-grid > :nth-child(3) { animation-delay: 120ms; }
+.account-grid > :nth-child(n+4) { animation-delay: 180ms; }
+.welcome { position: relative; overflow: hidden; background: linear-gradient(120deg, #064e49, #0d8c80 55%, #176c9a); box-shadow: 0 14px 32px rgb(4 92 84 / .22); }
+.welcome::after { content: ''; position: absolute; width: 160px; height: 160px; right: -50px; top: -60px; border-radius: 50%; background: rgb(255 255 255 / .1); animation: drift 9s ease-in-out infinite alternate; }
+.debit-card { position: relative; overflow: hidden; box-shadow: 0 14px 30px rgb(6 63 58 / .28); transition: transform .35s cubic-bezier(.2, .75, .25, 1), box-shadow .35s; }
+.debit-card::after { content: ''; position: absolute; inset: 0; background: linear-gradient(115deg, transparent 35%, rgb(255 255 255 / .16) 50%, transparent 65%); transform: translateX(-130%); transition: transform .8s; }
+.debit-card:hover { transform: translateY(-4px) rotate(-.6deg); box-shadow: 0 20px 38px rgb(6 63 58 / .34); }
+.debit-card:hover::after { transform: translateX(130%); }
+button { transition: transform .16s ease, box-shadow .16s ease, filter .16s; }
+button:hover:not(:disabled) { filter: brightness(1.07); }
+.app-link { background: linear-gradient(135deg, #045c54, #0d8c80); box-shadow: 0 8px 18px rgb(4 92 84 / .22); transition: transform .16s, box-shadow .16s; }
+.app-link:hover { transform: translateY(-2px); box-shadow: 0 12px 22px rgb(4 92 84 / .28); }
+.app-link.plain { background: none; box-shadow: none; }
+.stat { transition: transform .2s, box-shadow .2s; }
+.stat:hover { transform: translateY(-3px); box-shadow: 0 10px 22px rgb(29 73 68 / .1); }
+.tabs button.on { box-shadow: 0 4px 12px rgb(4 92 84 / .25); }
+.error { animation: shake-x .4s; }
+@keyframes shake-x { 0%, 100% { transform: translateX(0); } 25% { transform: translateX(-5px); } 75% { transform: translateX(5px); } }

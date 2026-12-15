@@ -11,7 +11,8 @@ const summary = (a) => ({
 });
 
 export const findCustomerByMobile = (mobile) => Customer.findOne({ mobile }).select('name mobile');
-export const getCustomer = (id) => Customer.findById(id).select('name mobile isMerchant merchantCategory merchantDescription');
+export const findCustomerByEmail = (email) => Customer.findOne({ email: email.toLowerCase() }).select('name email');
+export const getCustomer = (id) => Customer.findById(id).select('name mobile email isMerchant merchantCategory merchantDescription');
 export const listAccounts = async (customerId) => (await Account.find({ customer: customerId })).map(summary);
 
 export async function verifyCard(customerId, accountId, last6, expiry) {

@@ -16,7 +16,6 @@ import Home, { initialsOf } from './Home.jsx';
 import Icon from './Icon.jsx';
 import Sheet from './Sheet.jsx';
 import Money from './Money.jsx';
-import { firebaseConfigured, sendPhoneCode, confirmPhoneCode, clearPhoneVerifier } from './firebaseClient.js';
 import { useSettings } from './settings.jsx';
 
 export default function Upi() {
@@ -50,30 +49,24 @@ function Brand({ initials, notifications = [], onNotifications, onProfile }) {
 }
 
 function Login({ onToken }) {
-  const [mobile, setMobile] = useState('');
+  const [email, setEmail] = useState('');
   const [authMode, setAuthMode] = useState(null);
-  const [demoOtp, setDemoOtp] = useState(null);
-  const [confirmation, setConfirmation] = useState(null);
   const [error, run] = useRun();
-  // An explicit local demo flag should take precedence over Firebase config.
-  // This lets the app use the server's visible test OTP when Firebase is set
-  // up for production but SMS auth is unavailable during local development.
-  const useDemoOtp = import.meta.env.DEV && import.meta.env.VITE_ALLOW_DEMO_OTP === 'true';
+  const useServiceOtp = import.meta.env.VITE_OTP_SERVICE === 'true';
   const send = (e) => {
     const body = formData(e);
     run(async () => {
-      setMobile(body.mobile);
-      if (useDemoOtp) {
-        setDemoOtp((await api('/upi/otp', { body })).demoOtp); setAuthMode('demo');
-      } else if (firebaseConfigured) {
-        setConfirmation(await sendPhoneCode(body.mobile)); setAuthMode('firebase');
-      } else throw new Error('Firebase Phone Auth is not configured for this app');
+      const address = body.email.trim().toLowerCase();
+      setEmail(address);
+      if (!useServiceOtp) throw new Error('Email OTP service is not enabled. Set VITE_OTP_SERVICE=true and restart the client.');
+      await api('/upi/otp', { body: { email: address } });
+      setAuthMode('email');
     });
   };
   const verify = (e) => {
     const code = formData(e).otp;
     run(async () => {
-      const body = authMode === 'demo' ? { mobile, otp: code } : { mobile, firebaseIdToken: await confirmPhoneCode(confirmation, code) };
+      const body = { email, otp: code };
       onToken((await api('/upi/verify', { body })).token);
     });
   };
@@ -82,24 +75,19 @@ function Login({ onToken }) {
       <Brand />
       <div className="body">
         {authMode === null ? (
-          <form className="card" onSubmit={send} key="mobile">
-            <h2>Enter your mobile number</h2>
-            <p className="muted">{useDemoOtp
-              ? 'Local demo mode: a test OTP will appear here. No SMS is sent.'
-              : firebaseConfigured
-              ? 'Use the number you registered at the demo bank. Firebase will verify it by SMS.'
-              : 'Firebase Phone Auth is not configured. Add the Firebase web settings to client/.env.'}</p>
-            <input name="mobile" inputMode="numeric" pattern="\d{10}" placeholder="10-digit mobile" required />
-            <div id="recaptcha-container" />
+          <form className="card" onSubmit={send} key="email">
+            <h2>Enter your email</h2>
+            <p className="muted">Use the email registered with your demo bank profile. We will email a one-time code.</p>
+            <input name="email" type="email" autoComplete="email" placeholder="you@example.com" required />
             <button>Get OTP</button>
           </form>
         ) : (
           <form className="card" onSubmit={verify} key="otp">
             <h2>Verify OTP</h2>
-            {authMode === 'demo' ? <p className="notice">Local demo OTP: <b>{demoOtp}</b></p> : <p className="muted">Enter the verification code sent to +91 {mobile}.</p>}
+            <p className="muted">Enter the 6-digit code sent to {email}. It is valid for 5 minutes.</p>
             <input name="otp" inputMode="numeric" pattern="\d{6}" placeholder="6-digit OTP" required />
             <button>Verify</button>
-            <button type="button" className="ghost" onClick={() => { clearPhoneVerifier(); setAuthMode(null); setDemoOtp(null); setConfirmation(null); }}>Change number</button>
+            <button type="button" className="ghost" onClick={() => setAuthMode(null)}>Change email</button>
           </form>
         )}
         {error && <p className="error">{error}</p>}
@@ -197,7 +185,7 @@ function App({ token, logout }) {
     run(load);
   };
 
-  if (!me) return <><Brand /><div className="body">{error ? <p className="error">{error}</p> : <p>Loading…</p>}<button className="ghost" onClick={logout}>Log out</button></div></>;
+  if (!me) return <><Brand /><div className="body">{error ? <p className="error">{error}</p> : <div className="skeleton" aria-label="Loading"><i /><i /><i /></div>}<button className="ghost" onClick={logout}>Log out</button></div></>;
 
   const linked = me.accounts.filter((a) => a.linked);
   const initials = initialsOf(me.name);

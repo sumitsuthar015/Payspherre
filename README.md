@@ -19,7 +19,7 @@ A demo UPI payment app with its own demo bank, built as a student project.
 - Daily deposit and transaction reports, plus a manager-only audit log
 
 **UPI app** (`/upi`)
-- Demo OTP, card verification, UPI ID and 6-digit UPI PIN
+- Email OTP sign-in, card verification, UPI ID and 6-digit UPI PIN
 - Multiple accounts with a selectable primary account
 - Pay by mobile number, UPI ID, QR code or account number + IFSC
 - Self transfer, demo bill payments and recharges
@@ -36,6 +36,7 @@ A demo UPI payment app with its own demo bank, built as a student project.
 - Daily sending limit of Rs 1,00,000 (self transfers not counted)
 - Live notification and chat refresh using MongoDB change streams
 - Dark theme, Hindi labels and an installable PWA shell
+- Smooth animations (sliding sheets, staggered lists, success pop, shimmer), turned off automatically for people who prefer reduced motion
 
 ## Tech stack
 
@@ -44,11 +45,11 @@ A demo UPI payment app with its own demo bank, built as a student project.
 | Frontend | React, Vite |
 | Backend | Node.js, Express |
 | Database | MongoDB (Mongoose) |
-| Rate limits and OTP | Redis |
+| Rate limits and OTP | Redis, optional Python email OTP service |
 | Authentication | JWT, bcrypt |
 | QR codes | qrcode, jsQR |
 
-Firebase Phone Auth verifies UPI sign-ins when configured; local demo OTP is development-only.
+UPI sign-in uses a one-time code delivered to the email saved on the customer's demo bank profile.
 
 ## Project structure
 
@@ -58,7 +59,7 @@ Firebase Phone Auth verifies UPI sign-ins when configured; local demo OTP is dev
       server/          Express API
         src/
         test/
-        secrets/       Firebase key goes here (ignored by Git)
+        secrets/       optional service credentials (ignored by Git)
 
 ## Setup
 
@@ -80,19 +81,18 @@ Copy the example settings file.
 | `MONGO_URI` | MongoDB connection string |
 | `REDIS_URL` | Redis connection string |
 | `SESSION_SECRET` | Long random text used to sign logins |
-| `FIREBASE_PROJECT_ID` | Firebase project used to verify Phone Auth ID tokens |
-| `GOOGLE_APPLICATION_CREDENTIALS` | Path to Firebase Admin service account JSON |
-| `ALLOW_DEMO_OTP` | Local development only; visible OTP fallback. Ignored in production |
+| `ALLOWED_ORIGIN` | Production: your website address, so other sites cannot call the API |
+| `TRUST_PROXY` | Set to `1` when nginx sits in front of the API |
+| `OTP_SERVICE_URL`, `OTP_SERVICE_KEY` | Optional Python email OTP service URL and shared API key |
 | `EMPLOYEE_PASSWORD`, `MANAGER_PASSWORD` | Used by the seed script |
 
 Generate a session secret:
 
     node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"
 
-For real SMS sign-in, create a Firebase web app, enable Phone Authentication, authorize the client domain,
-and copy its web config into `client/.env` using `client/.env.example`. Configure the server's Firebase Admin
-credentials with `FIREBASE_PROJECT_ID` and `GOOGLE_APPLICATION_CREDENTIALS`. The demo OTP fallback is only
-for local development; it is disabled when `NODE_ENV=production`.
+For email delivery, configure SMTP for the Python OTP service as described in `otp-service/README.md`, then
+set `OTP_SERVICE_URL` and `OTP_SERVICE_KEY` in `server/.env` and `VITE_OTP_SERVICE=true` in `client/.env`.
+OTP login fails closed when the email service is unavailable; codes are never shown in the app.
 
 Create the staff users `employee1` and `manager1`, then start the server:
 
@@ -121,13 +121,11 @@ They also cover API role checks. A payment and database transaction integration 
 `TEST_MONGO_URI` points to a disposable MongoDB replica set; it uses and drops the
 `paysphere_api_test` database. Set that variable only for a test database.
 
-### Phone sign-in, live updates and install
+### Email sign-in, live updates and install
 
-For SMS sign-in, create a Firebase web app, enable Phone Authentication, authorize the client domain,
-and copy its web config into `client/.env` using `client/.env.example`. Configure the server's Firebase
-Admin credentials with `FIREBASE_PROJECT_ID` and `GOOGLE_APPLICATION_CREDENTIALS`. Without that client
-config, OTP login is available only in Vite development when `VITE_ALLOW_DEMO_OTP=true`; it is never
-returned by the production API.
+New demo bank profiles collect an email address during registration. Existing customers can sign into the demo
+bank and save an email on their account page. UPI OTP codes are sent to that email when the Python OTP service
+is configured. Mobile numbers remain available for demo transfers and bill flows.
 
 Live notifications and chat use MongoDB change streams, so MongoDB must run as a replica set (Atlas
 does this by default). The client reconnects automatically if the event stream drops.
@@ -157,7 +155,7 @@ Amounts are whole numbers in paise (Rs 1 = 100).
 
 | Area | Routes |
 |---|---|
-| Bank | `GET /bank/banks`, `POST /bank/register`, `POST /bank/login`, `GET /bank/me`, `GET, POST /bank/accounts`, `GET /bank/accounts/:id/statement`, `GET, POST /bank/fds`, `POST /bank/fds/:id/close` |
+| Bank | `GET /bank/banks`, `POST /bank/register`, `POST /bank/login`, `GET /bank/me`, `POST /bank/email`, `GET, POST /bank/accounts`, `GET /bank/accounts/:id/statement`, `GET, POST /bank/fds`, `POST /bank/fds/:id/close` |
 | Staff | `POST /admin/login`, `GET /admin/accounts`, `GET /admin/accounts/:id/statement`, `GET, POST /admin/deposits`, `POST /admin/deposits/:id/approve`, `POST /admin/deposits/:id/reject`, `POST /admin/accounts/:id/status`, `GET /admin/customers`, `POST /admin/customers/:id/update`, `GET /admin/reports/daily`, `GET, POST /admin/staff`, `GET /admin/audit` |
 | UPI access | `POST /upi/otp`, `POST /upi/verify`, `GET /upi/me`, `GET /upi/merchants`, `POST /upi/link`, `POST /upi/primary`, `POST /upi/balance`, `POST /upi/statement`, `POST /upi/pin/change`, `POST /upi/pin/reset` |
 | Payments | `POST /upi/lookup`, `POST /upi/pay`, `POST /upi/bank-lookup`, `POST /upi/bank-pay`, `POST /upi/self`, `GET /upi/billers`, `POST /upi/bill-fetch`, `POST /upi/bill`, `GET /upi/history`, `GET, POST /upi/scheduled-payments`, `POST /upi/scheduled-payments/:id/cancel` |
@@ -166,9 +164,34 @@ Amounts are whole numbers in paise (Rs 1 = 100).
 | Requests and notifications | `GET, POST /upi/requests`, `POST /upi/requests/split`, `POST /upi/requests/:id/respond`, `GET /upi/notifications`, `POST /upi/notifications/read` |
 | AutoPay | `GET, POST /upi/mandates`, `POST /upi/mandates/:id/status` |
 
+## Deploying on an Ubuntu server (firewall and HTTPS)
+
+UFW and HTTPS protect the connection; they are set up on the server, not in the code.
+The API also sends security headers (helmet), never lets browsers cache API replies, limits request size
+and, when `ALLOWED_ORIGIN` is set, rejects writes that come from other websites.
+
+    sudo apt install ufw nginx -y
+    sudo ufw default deny incoming
+    sudo ufw default allow outgoing
+    sudo ufw allow OpenSSH        # do this before enabling, or you lock yourself out
+    sudo ufw allow 'Nginx Full'   # ports 80 and 443
+    sudo ufw enable
+
+Keep port 4000 closed: run the API on the server only and let nginx pass `/api` to `http://127.0.0.1:4000`.
+Never open MongoDB (27017) or Redis (6379). Use `sudo certbot --nginx` for a free HTTPS certificate, then set
+`NODE_ENV=production`, `ALLOWED_ORIGIN=https://your-domain` and `TRUST_PROXY=1`.
+Build the client with `npm run build` and serve `client/dist` from nginx.
+On Windows, use `netsh advfirewall` rules instead of UFW.
+
+## Python OTP service (optional)
+
+`otp-service/` holds a small Python API that emails and checks login OTPs. See `otp-service/README.md` to run it
+on your PC or on Kaggle, then set `OTP_SERVICE_URL` and `OTP_SERVICE_KEY` in `server/.env` and `VITE_OTP_SERVICE=true`
+in `client/.env`. The Kaggle setup is temporary and gives a new address each run.
+
 ## Security notes
 
-Included: hashed passwords, PINs and CVVs; limits on login, OTP, card and PIN attempts;
+Included: security headers, no-store caching of API replies, hashed passwords, PINs and CVVs; limits on login, OTP, card and PIN attempts;
 database transactions for money movement; protection against paying twice on a repeated click.
 
 Not suitable for real users:

@@ -6,6 +6,7 @@ const opts = { timestamps: true };
 export const Customer = model('Customer', new Schema({
   name: { type: String, required: true },
   mobile: { type: String, required: true, unique: true },
+  email: { type: String, lowercase: true, trim: true, unique: true, sparse: true },
   passwordHash: { type: String, required: true },
   isMerchant: { type: Boolean, default: false },
   merchantCategory: String,

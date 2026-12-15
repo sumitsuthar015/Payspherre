@@ -26,9 +26,14 @@ const PAYMENTS = [[0, 1, 1450, 'Dinner split', 1], [2, 0, 800, 'Movie tickets', 
 await mongoose.connect(MONGO_URI, { dbName: 'paysphere' });
 const made = [];
 for (const [name, mobile, bankCode, rupees] of PEOPLE) {
-  if (await Customer.exists({ mobile })) { console.log('Already there:', mobile); continue; }
+  const existing = await Customer.findOne({ mobile });
+  if (existing) {
+    if (!existing.email) { existing.email = `demo${mobile}@example.test`; await existing.save(); }
+    console.log('Already there:', mobile); continue;
+  }
   const card = newCard();
-  const customer = await Customer.create({ name, mobile, passwordHash: await bcrypt.hash(DEMO_PASSWORD, 10) });
+  const email = `demo${mobile}@example.test`;
+  const customer = await Customer.create({ name, mobile, email, passwordHash: await bcrypt.hash(DEMO_PASSWORD, 10) });
   const account = await Account.create({
     customer: customer.id, bankCode, ifsc: ifscFor(bankCode), accountNumber: newAccountNumber(), balancePaise: rupees * 100,
     card: { number: card.number, expiry: card.expiry, cvvHash: await bcrypt.hash(card.cvv, 10) },
@@ -66,7 +71,8 @@ if (made.length === PEOPLE.length) {
 
 for (const [name, mobile, bankCode, category, description] of MERCHANTS) {
   let customer = await Customer.findOne({ mobile });
-  if (!customer) customer = await Customer.create({ name, mobile, passwordHash: await bcrypt.hash(DEMO_PASSWORD, 10) });
+  if (!customer) customer = await Customer.create({ name, mobile, email: `demo${mobile}@example.test`, passwordHash: await bcrypt.hash(DEMO_PASSWORD, 10) });
+  else if (!customer.email) { customer.email = `demo${mobile}@example.test`; await customer.save(); }
   await Customer.updateOne({ _id: customer.id }, { $set: { name, isMerchant: true, merchantCategory: category, merchantDescription: description } });
   customer.name = name;
 

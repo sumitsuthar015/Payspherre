@@ -4,50 +4,33 @@ import { randomInt } from 'node:crypto';
 import { UpiProfile, Mandate, Customer } from './models.js';
 import { sign, allow, str, HttpError } from './auth.js';
 import { redis, attempt } from './redis.js';
-import { digits, makeUpiId, isPin, isValidPaise } from './lib.js';
+import { makeUpiId, isPin, isValidPaise } from './lib.js';
 import * as bankService from './bankService.js';
 import { checkPin, findPayee } from './pay.js';
 import { nextMandateDate } from './schedule.js';
-import { firebaseAuth } from './firebase.js';
+import { otpServiceOn, sendOtp, checkOtp } from './otpService.js';
 
 export const upi = Router();
 
-const demoOtpAllowed = () => process.env.NODE_ENV !== 'production' && process.env.ALLOW_DEMO_OTP === 'true';
-
-// Visible demo codes are opt-in for local development only.
 upi.post('/otp', async (req, res) => {
-  if (!demoOtpAllowed()) throw new HttpError(503, 'Demo OTP is disabled. Configure Firebase Phone Auth to sign in.');
-  const mobile = str(req.body.mobile, 'mobile');
-  await attempt(`otp-send:${req.ip}:${mobile.slice(0, 15)}`, 10);
-  if (!(await bankService.findCustomerByMobile(mobile)))
-    throw new HttpError(404, 'No demo bank profile for this mobile. Register at the bank first');
-  const otp = digits(6);
-  await redis.set(`otp:${mobile}`, otp, { EX: 300 });
-  await redis.del(`otp-try:${mobile}`);
-  res.json({ demoOtp: otp });
+  const email = str(req.body.email, 'email').toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new HttpError(400, 'Enter a valid email address');
+  if (!otpServiceOn()) throw new HttpError(503, 'Email OTP service is not configured.');
+  await attempt(`otp-send:${req.ip}:${email}`, 10);
+  if (!(await bankService.findCustomerByEmail(email)))
+    throw new HttpError(404, 'No profile for this email. Register at the demo bank first');
+  res.json(await sendOtp(email));
 });
 
 upi.post('/verify', async (req, res) => {
-  const mobile = str(req.body.mobile, 'mobile');
-  if (!/^\d{10}$/.test(mobile)) throw new HttpError(400, 'Mobile must be 10 digits');
-  if (typeof req.body.firebaseIdToken === 'string' && req.body.firebaseIdToken) {
-    let decoded;
-    try { decoded = await firebaseAuth().verifyIdToken(req.body.firebaseIdToken); }
-    catch (error) {
-      if (error.status) throw error;
-      throw new HttpError(401, 'Firebase phone verification failed');
-    }
-    if (decoded.firebase?.sign_in_provider !== 'phone' || decoded.phone_number !== `+91${mobile}`)
-      throw new HttpError(401, 'Verified phone does not match');
-  } else {
-    if (!demoOtpAllowed()) throw new HttpError(401, 'Use Firebase phone verification');
-    const otp = str(req.body.otp, 'otp');
-    await attempt(`otp-try:${mobile}`, 5);
-    if ((await redis.get(`otp:${mobile}`)) !== otp) throw new HttpError(401, 'Wrong or expired OTP');
-    await redis.del(`otp:${mobile}`);
-  }
-  const customer = await bankService.findCustomerByMobile(mobile);
-  if (!customer) throw new HttpError(404, 'No demo bank profile for this mobile');
+  const email = str(req.body.email, 'email').toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new HttpError(400, 'Enter a valid email address');
+  if (!otpServiceOn()) throw new HttpError(503, 'Email OTP service is not configured.');
+  const otp = str(req.body.otp, 'otp');
+  await attempt(`otp-try:${email}`, 10);
+  if (!(await checkOtp(email, otp))) throw new HttpError(401, 'Wrong or expired OTP');
+  const customer = await bankService.findCustomerByEmail(email);
+  if (!customer) throw new HttpError(404, 'No demo bank profile for this email');
   res.json({ token: sign(customer.id, 'upi') });
 });
 

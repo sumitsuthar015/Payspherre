@@ -27,6 +27,7 @@ function Auth({ onToken }) {
         <h2>{isNew ? 'Create your demo profile' : 'Log in'}</h2>
         <p className="muted">Demo only. Do not enter real bank details or passwords.</p>
         {isNew && <input name="name" placeholder="Full name" required />}
+        {isNew && <input name="email" type="email" autoComplete="email" placeholder="Email (for UPI OTP login)" required />}
         <input name="mobile" placeholder="10-digit mobile (any demo number)" pattern="\d{10}" required />
         <input name="password" type="password" placeholder="Password (8+ characters)" minLength={8} required />
         {error && <p className="error">{error}</p>}
@@ -64,6 +65,7 @@ function Accounts({ token, logout }) {
   const [accounts, setAccounts] = useState([]);
   const [opened, setOpened] = useState(null);
   const [statement, setStatement] = useState(null);
+  const [emailSaved, setEmailSaved] = useState(false);
   const [error, run] = useRun(logout);
 
   const load = useCallback(async () => {
@@ -77,6 +79,14 @@ function Accounts({ token, logout }) {
     setOpened(await api('/bank/accounts', { token, body: { bankCode } }));
     await load();
   });
+  const saveEmail = (e) => {
+    const { email } = formData(e);
+    run(async () => {
+      const result = await api('/bank/email', { token, body: { email } });
+      setMe((current) => ({ ...current, email: result.email }));
+      setEmailSaved(true);
+    });
+  };
   const bankName = (code) => banks.find((b) => b.code === code)?.name || code;
   const show = (a) => run(async () => setStatement({
     title: 'Account statement', subtitle: `${me.name} · ${bankName(a.bankCode)} · A/C ${a.accountNumber}`,
@@ -94,6 +104,13 @@ function Accounts({ token, logout }) {
         <small>Total balance in {accounts.length} {accounts.length === 1 ? 'account' : 'accounts'}</small>
       </div>
       <a className="app-link" href="/upi">Open PaySphere UPI app →</a>
+      {me.name && <form className="card" onSubmit={saveEmail}>
+        <h2>Email for UPI login</h2>
+        <p className="muted">Use an inbox you can access. UPI sign-in will send a one-time code there.</p>
+        <input name="email" type="email" autoComplete="email" defaultValue={me.email || ''} placeholder="you@example.com" required />
+        <button>{me.email ? 'Update email' : 'Save email'}</button>
+      </form>}
+      {emailSaved && <p className="notice">Email saved for UPI OTP login.</p>}
       {error && <p className="error">{error}</p>}
       {opened && (
         <section className="card notice">

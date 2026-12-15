@@ -376,3 +376,104 @@ html[data-theme="dark"] .money-tools { background: rgb(25 35 33 / .92); }
 html[data-reduce-motion="true"] *, html[data-reduce-motion="true"] *::before, html[data-reduce-motion="true"] *::after {
   animation-duration: .01ms !important; animation-iteration-count: 1 !important; scroll-behavior: auto !important; transition-duration: .01ms !important;
 }
+
+/* ---------- Motion and polish ---------- */
+:root { --ease: cubic-bezier(.2, .75, .25, 1); --brand: #045c54; --brand-2: #0d8c80; }
+
+/* Sheets slide up over a fading backdrop */
+.sheet { animation: fade-in .22s ease both; backdrop-filter: blur(3px); }
+.sheet > .card { animation: sheet-up .38s var(--ease) both; box-shadow: 0 -14px 40px rgb(0 0 0 / .18); }
+.sheet > .card::before { content: ''; align-self: center; width: 42px; height: 4px; border-radius: 999px; background: #cfdad8; margin-bottom: 4px; }
+
+/* Whole screens fade in; lists and tiles arrive one after another */
+.pay-screen, .send, .chat, .profile, .rewards { animation: screen-in .4s var(--ease) both; }
+.grid > *, .list > *, ul.card > li, .cards > *, .stats > * { animation: rise .45s var(--ease) both; }
+.grid > :nth-child(2), .list > :nth-child(2), ul.card > li:nth-child(2), .cards > :nth-child(2), .stats > :nth-child(2) { animation-delay: 50ms; }
+.grid > :nth-child(3), .list > :nth-child(3), ul.card > li:nth-child(3), .cards > :nth-child(3) { animation-delay: 100ms; }
+.grid > :nth-child(4), .list > :nth-child(4), ul.card > li:nth-child(4), .cards > :nth-child(4) { animation-delay: 150ms; }
+.list > :nth-child(n+5), ul.card > li:nth-child(n+5), .cards > :nth-child(n+5) { animation-delay: 200ms; }
+
+/* Hero: soft floating circles behind the text */
+.hero { position: relative; overflow: hidden; isolation: isolate; }
+.hero::before, .hero::after { content: ''; position: absolute; z-index: -1; border-radius: 50%; background: rgb(255 255 255 / .09); animation: drift 9s ease-in-out infinite alternate; }
+.hero::before { width: 150px; height: 150px; right: -40px; top: -50px; }
+.hero::after { width: 100px; height: 100px; left: 38%; bottom: -55px; animation-delay: -4s; background: rgb(255 255 255 / .07); }
+.hero h1 { letter-spacing: -.01em; }
+button.scan { position: relative; overflow: hidden; font-weight: 700; box-shadow: 0 6px 16px rgb(0 0 0 / .16); }
+button.scan::after { content: ''; position: absolute; inset: 0; background: linear-gradient(100deg, transparent 30%, rgb(4 92 84 / .16) 50%, transparent 70%); transform: translateX(-120%); animation: shimmer 3.6s ease-in-out infinite; }
+.hero span svg { animation: float 3s ease-in-out infinite; }
+
+/* Buttons and tiles feel alive */
+form button:not(.ghost):not([type=button]), .sheet .card > button:not(.ghost), .pay-button {
+  background-image: linear-gradient(135deg, var(--brand), var(--brand-2));
+}
+button.tile { background: linear-gradient(180deg, #fff, #f3faf8); }
+button.tile .bubble, button.person-button .avatar { transition: transform .25s var(--ease), background-color .2s; }
+button.tile:hover .bubble { transform: scale(1.12) rotate(-4deg); background: #c5eee5; }
+button.person-button:hover .avatar { transform: scale(1.08); }
+button.person-button:active .avatar { transform: scale(.94); }
+button.chip { transition: background-color .18s, color .18s, transform .16s; }
+button.chip.on { box-shadow: 0 4px 12px rgb(4 92 84 / .25); }
+
+/* Bottom navigation: a pill follows the active tab */
+nav button { position: relative; }
+nav button::before { content: ''; position: absolute; top: 0; left: 50%; width: 0; height: 3px; border-radius: 0 0 4px 4px; background: var(--brand-2); transform: translateX(-50%); transition: width .3s var(--ease); }
+nav button.on::before { width: 34px; }
+nav button.on svg { animation: pop .35s var(--ease); }
+
+/* Bell dot and notifications */
+.dot { animation: pop .4s var(--ease), ping 2.2s ease-out 1s infinite; }
+.notes li { animation: rise .35s var(--ease) both; }
+.notes li.new { box-shadow: inset 3px 0 0 var(--brand-2); }
+
+/* Inputs */
+input, select { transition: border-color .18s, box-shadow .18s, background-color .18s; }
+input:focus, select:focus { outline: 0; border-color: var(--brand-2); box-shadow: 0 0 0 4px rgb(13 140 128 / .16); }
+input.amount:focus { box-shadow: none; }
+
+/* Result screens: the mark pops, a ring ripples out, the tick draws itself */
+.mark { position: relative; animation: pop-big .55s var(--ease) both; }
+.mark::after { content: ''; position: absolute; inset: 0; border-radius: 50%; border: 3px solid currentColor; opacity: 0; animation: ripple 1.2s ease-out .25s 2; }
+.mark.ok { box-shadow: 0 10px 28px rgb(4 140 100 / .28); }
+.mark.bad { box-shadow: 0 10px 28px rgb(192 23 60 / .22); animation: pop-big .5s var(--ease) both, shake .5s .45s; }
+.balance { animation: rise .5s var(--ease) both; }
+
+/* Spending bars grow, rows fade in */
+.track > div { transform-origin: left; animation: grow .8s var(--ease) both; }
+.bar-row, .rep-row { animation: rise .45s var(--ease) both; }
+.bar-row:nth-child(2), .rep-row:nth-child(2) { animation-delay: 60ms; }
+.bar-row:nth-child(3), .rep-row:nth-child(3) { animation-delay: 120ms; }
+.bar-row:nth-child(n+4), .rep-row:nth-child(n+4) { animation-delay: 180ms; }
+
+/* Loading placeholder */
+.skeleton { display: flex; flex-direction: column; gap: 12px; }
+.skeleton i { display: block; height: 72px; border-radius: 16px; background: linear-gradient(100deg, #e4efec 30%, #f4faf8 50%, #e4efec 70%); background-size: 200% 100%; animation: skeleton 1.3s linear infinite; }
+.skeleton i:first-child { height: 140px; }
+
+/* Rewards scratch cards */
+button.reward:not(.opened):not(:disabled) { animation: wiggle 3.5s ease-in-out infinite; background: linear-gradient(135deg, #cfe8e4, #e6f4f1); }
+button.reward:hover { transform: translateY(-3px) rotate(-1deg); }
+
+html[data-theme="dark"] .sheet > .card::before { background: #3b4c48; }
+html[data-theme="dark"] button.tile { background: linear-gradient(180deg, #1d2a28, #192321); }
+html[data-theme="dark"] button.tile:hover .bubble { background: #2b4a44; }
+html[data-theme="dark"] .skeleton i { background: linear-gradient(100deg, #1c2826 30%, #263633 50%, #1c2826 70%); background-size: 200% 100%; }
+html[data-theme="dark"] button.reward:not(.opened):not(:disabled) { background: linear-gradient(135deg, #22312e, #2a3d39); }
+
+@keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes sheet-up { from { transform: translateY(100%); } to { transform: translateY(0); } }
+@keyframes screen-in { from { opacity: 0; transform: translateX(14px); } to { opacity: 1; transform: none; } }
+@keyframes rise { from { opacity: 0; transform: translateY(12px) scale(.98); } to { opacity: 1; transform: none; } }
+@keyframes drift { from { transform: translate(0, 0) scale(1); } to { transform: translate(-14px, 10px) scale(1.12); } }
+@keyframes shimmer { 0%, 55% { transform: translateX(-120%); } 100% { transform: translateX(120%); } }
+@keyframes float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-4px); } }
+@keyframes pop { 0% { transform: scale(.6); } 60% { transform: scale(1.18); } 100% { transform: scale(1); } }
+@keyframes pop-big { 0% { transform: scale(0); opacity: 0; } 65% { transform: scale(1.14); opacity: 1; } 100% { transform: scale(1); } }
+@keyframes ripple { 0% { transform: scale(1); opacity: .5; } 100% { transform: scale(1.9); opacity: 0; } }
+@keyframes ping { 0% { box-shadow: 0 0 0 0 rgb(225 29 72 / .5); } 70%, 100% { box-shadow: 0 0 0 8px rgb(225 29 72 / 0); } }
+@keyframes shake { 0%, 100% { translate: 0; } 25% { translate: -6px; } 75% { translate: 6px; } }
+@keyframes grow { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+@keyframes skeleton { to { background-position: -200% 0; } }
+@keyframes wiggle { 0%, 88%, 100% { rotate: 0deg; } 92% { rotate: -2deg; } 96% { rotate: 2deg; } }
+.sheet { z-index: 20; font-family: 'Instrument Sans', system-ui, sans-serif; }
+.sheet .card { box-shadow: 0 -14px 40px rgb(0 0 0 / .18); }

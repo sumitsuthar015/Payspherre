@@ -13,10 +13,12 @@ bank.get('/banks', (req, res) => res.json(BANKS));
 bank.post('/register', async (req, res) => {
   const name = str(req.body.name, 'name');
   const mobile = str(req.body.mobile, 'mobile');
+  const email = str(req.body.email, 'email').toLowerCase();
   const password = str(req.body.password, 'password');
   if (!/^\d{10}$/.test(mobile)) throw new HttpError(400, 'Mobile must be 10 digits');
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new HttpError(400, 'Enter a valid email address');
   if (password.length < 8) throw new HttpError(400, 'Password needs 8 or more characters');
-  const c = await Customer.create({ name, mobile, passwordHash: await bcrypt.hash(password, 10) });
+  const c = await Customer.create({ name, mobile, email, passwordHash: await bcrypt.hash(password, 10) });
   res.status(201).json({ token: sign(c.id, 'customer') });
 });
 
@@ -41,7 +43,17 @@ bank.post('/accounts', allow('customer'), async (req, res) => {
 });
 
 bank.get('/me', allow('customer'), async (req, res) => {
-  res.json(await Customer.findById(req.user.id).select('name mobile'));
+  res.json(await Customer.findById(req.user.id).select('name mobile email'));
+});
+
+bank.post('/email', allow('customer'), async (req, res) => {
+  const email = str(req.body.email, 'email').toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new HttpError(400, 'Enter a valid email address');
+  const customer = await Customer.findById(req.user.id);
+  if (!customer) throw new HttpError(404, 'Customer not found');
+  customer.email = email;
+  await customer.save();
+  res.json({ email: customer.email });
 });
 
 bank.get('/accounts', allow('customer'), async (req, res) => {

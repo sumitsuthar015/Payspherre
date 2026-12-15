@@ -6,10 +6,12 @@ import { pay } from './pay.js';
 import { rewards } from './rewards.js';
 import { more } from './more.js';
 import { realtime } from './realtime.js';
+import { security } from './security.js';
 
 export function createApp() {
   const app = express();
-  app.use(express.json());
+  security(app);
+  app.use(express.json({ limit: '20kb' }));
   app.use((req, res, next) => { req.body ??= {}; next(); });
   app.use('/api/bank', bank);
   app.use('/api/admin', admin);

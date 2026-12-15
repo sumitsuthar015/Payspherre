@@ -64,32 +64,32 @@ test('API payment debits and credits accounts in a database transaction', { skip
 
   const employee = await Staff.create({ username: 'test-employee', role: 'employee', passwordHash: await bcryptModule.default.hash('employee-pass-123', 4) });
   const manager = await Staff.create({ username: 'test-manager', role: 'manager', passwordHash: await bcryptModule.default.hash('manager-pass-123', 4) });
-  const openCustomer = async (name, mobile) => {
-    const registered = await request(base, '/bank/register', { body: { name, mobile, password: 'customer-pass-123' } });
+  const openCustomer = async (name, mobile, email) => {
+    const registered = await request(base, '/bank/register', { body: { name, mobile, email, password: 'customer-pass-123' } });
     assert.equal(registered.status, 201);
     const accountResult = await request(base, '/bank/accounts', { token: registered.data.token, body: { bankCode: 'SAHY' } });
     assert.equal(accountResult.status, 201);
-    return { token: registered.data.token, mobile, account: accountResult.data };
+    return { token: registered.data.token, mobile, email, account: accountResult.data };
   };
-  const sender = await openCustomer('Test Sender', '9000000701');
-  const receiver = await openCustomer('Test Receiver', '9000000702');
+  const sender = await openCustomer('Test Sender', '9000000701', 'sender@example.test');
+  const receiver = await openCustomer('Test Receiver', '9000000702', 'receiver@example.test');
 
   const deposit = await request(base, '/admin/deposits', { token: sign(employee.id, 'employee'), body: { accountNumber: sender.account.accountNumber, amountPaise: 50000 } });
   assert.equal(deposit.status, 201);
   const approved = await request(base, `/admin/deposits/${deposit.data._id}/approve`, { token: sign(manager.id, 'manager'), body: {} });
   assert.equal(approved.status, 200);
 
-  const loginUpi = async (mobile, account) => {
-    const sent = await request(base, '/upi/otp', { body: { mobile } });
-    const verified = await request(base, '/upi/verify', { body: { mobile, otp: sent.data.demoOtp } });
+  const loginUpi = async (email, account) => {
+    const sent = await request(base, '/upi/otp', { body: { email } });
+    const verified = await request(base, '/upi/verify', { body: { email, otp: sent.data.demoOtp } });
     const linked = await request(base, '/upi/link', { token: verified.data.token, body: {
       accountId: account.id, last6: account.card.number.slice(-6), expiry: account.card.expiry, pin: '123456',
     } });
     assert.equal(linked.status, 200);
     return { token: verified.data.token, upiId: linked.data.upiId };
   };
-  const senderUpi = await loginUpi(sender.mobile, sender.account);
-  const receiverUpi = await loginUpi(receiver.mobile, receiver.account);
+  const senderUpi = await loginUpi(sender.email, sender.account);
+  const receiverUpi = await loginUpi(receiver.email, receiver.account);
   const paid = await request(base, '/upi/pay', { token: senderUpi.token, body: {
     to: receiverUpi.upiId, accountId: sender.account.id, amountPaise: 1250, pin: '123456', requestId: 'api-test-payment-1',
   } });

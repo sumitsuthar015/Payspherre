@@ -2,7 +2,7 @@ import { Router } from 'express';
 import bcrypt from 'bcryptjs';
 import { randomInt } from 'node:crypto';
 import { UpiProfile, Mandate, Customer } from '../models/index.js';
-import { sign, allow, str, HttpError } from '../middleware/auth.js';
+import { sign, signLock, allow, str, HttpError } from '../middleware/auth.js';
 import { redis } from '../config/redis.js';
 import { attempt } from '../middleware/rateLimit.js';
 import { makeUpiId, isPin, isValidPaise } from '../utils/lib.js';
@@ -31,7 +31,20 @@ upi.post('/verify', async (req, res) => {
   if (!/^\d{6}$/.test(otp) || !(await verifyOtp(email, otp))) throw new HttpError(401, 'Wrong or expired OTP');
   const customer = await bankService.findCustomerByEmail(email);
   if (!customer) throw new HttpError(404, 'No demo bank profile for this email');
-  res.json({ token: sign(customer.id, 'upi') });
+  // A valid email OTP proves who the person is, so "forgot PIN" removes the old app PIN
+  const lock = await Customer.findById(customer.id).select('+appPinHash');
+  let pinReset = false;
+  if (lock?.appPinHash && req.body.resetPin === true) {
+    lock.appPinHash = undefined;
+    lock.appPinVersion += 1;
+    await lock.save();
+    pinReset = true;
+  }
+  res.json({
+    token: sign(customer.id, 'upi'),
+    ...(lock?.appPinHash && { lockToken: signLock(customer.id, lock.appPinVersion) }),
+    ...(pinReset && { pinReset }),
+  });
 });
 
 upi.get('/me', allow('upi'), async (req, res) => {
@@ -44,6 +57,7 @@ upi.get('/me', allow('upi'), async (req, res) => {
   res.json({
     name: customer.name,
     mobile: customer.mobile,
+    appPinSet: Boolean(await Customer.exists({ _id: req.user.id, appPinHash: { $exists: true, $ne: null } })),
     upiId: profile?.upiId ?? null,
     merchant: customer.isMerchant ? { category: customer.merchantCategory, description: customer.merchantDescription } : null,
     accounts: accounts.sort((a, b) => rank(a) - rank(b)).map((a) => ({ ...a, linked: order.includes(a.id) })),

@@ -94,6 +94,16 @@ td:nth-child(2) { white-space: normal; min-width: 150px; }
 }
 
 /* ---------- Bank and staff pages: motion and polish ---------- */
+.bank-app { animation: app-arrive .42s cubic-bezier(.2, .75, .25, 1) both; }
+.bank-app > header, .bank-app > .stat-row, .bank-app > .tabs, .bank-app > .app-link,
+.bank-app > .welcome, .bank-app > form, .bank-app > .notice, .bank-app > .card,
+.bank-app > .account-grid, .bank-app > .table-wrap {
+  animation: app-arrive .42s cubic-bezier(.2, .75, .25, 1) both;
+}
+.bank-app > :nth-child(2) { animation-delay: 45ms; }
+.bank-app > :nth-child(3) { animation-delay: 85ms; }
+.bank-app > :nth-child(4) { animation-delay: 125ms; }
+.bank-app > :nth-child(n+5) { animation-delay: 165ms; }
 .bank-app > .card, .bank-app > .welcome, .account-grid > .card, main > .card {
   animation: rise .5s cubic-bezier(.2, .75, .25, 1) both;
   box-shadow: 0 9px 24px rgb(29 73 68 / .06);
@@ -105,10 +115,14 @@ td:nth-child(2) { white-space: normal; min-width: 150px; }
 .welcome::after { content: ''; position: absolute; width: 160px; height: 160px; right: -50px; top: -60px; border-radius: 50%; background: rgb(255 255 255 / .1); animation: drift 9s ease-in-out infinite alternate; }
 .debit-card { position: relative; overflow: hidden; box-shadow: 0 14px 30px rgb(6 63 58 / .28); transition: transform .35s cubic-bezier(.2, .75, .25, 1), box-shadow .35s; }
 .debit-card::after { content: ''; position: absolute; inset: 0; background: linear-gradient(115deg, transparent 35%, rgb(255 255 255 / .16) 50%, transparent 65%); transform: translateX(-130%); transition: transform .8s; }
-.debit-card:hover { transform: translateY(-4px) rotate(-.6deg); box-shadow: 0 20px 38px rgb(6 63 58 / .34); }
+.debit-card:hover { transform: translateY(-2px); box-shadow: 0 18px 34px rgb(6 63 58 / .3); }
 .debit-card:hover::after { transform: translateX(130%); }
-button { transition: transform .16s ease, box-shadow .16s ease, filter .16s; }
-button:hover:not(:disabled) { filter: brightness(1.07); }
+button { transition: transform .16s ease, box-shadow .16s ease, border-color .16s ease, background-color .16s ease, color .16s ease; }
+button:hover:not(:disabled) { filter: none; transform: translateY(-1px); box-shadow: 0 7px 16px rgb(20 32 31 / .12); }
+button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible { outline: 3px solid rgb(107 77 245 / .32); outline-offset: 2px; }
+input, select { transition: border-color .18s ease, box-shadow .18s ease, background-color .18s ease; }
+tbody tr { transition: background-color .16s ease; }
+tbody tr:hover { background: rgb(107 77 245 / .055); }
 .app-link { background: linear-gradient(135deg, #045c54, #0d8c80); box-shadow: 0 8px 18px rgb(4 92 84 / .22); transition: transform .16s, box-shadow .16s; }
 .app-link:hover { transform: translateY(-2px); box-shadow: 0 12px 22px rgb(4 92 84 / .28); }
 .app-link.plain { background: none; box-shadow: none; }
@@ -117,3 +131,10 @@ button:hover:not(:disabled) { filter: brightness(1.07); }
 .tabs button.on { box-shadow: 0 4px 12px rgb(4 92 84 / .25); }
 .error { animation: shake-x .4s; }
 @keyframes shake-x { 0%, 100% { transform: translateX(0); } 25% { transform: translateX(-5px); } 75% { transform: translateX(5px); } }
+@keyframes app-arrive { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; scroll-behavior: auto !important; transition-duration: .01ms !important; }
+}
+html[data-reduce-motion="true"] *, html[data-reduce-motion="true"] *::before, html[data-reduce-motion="true"] *::after {
+  animation-duration: .01ms !important; animation-iteration-count: 1 !important; scroll-behavior: auto !important; transition-duration: .01ms !important;
+}

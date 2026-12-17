@@ -107,16 +107,20 @@ export function AppSettings() {
     } catch { setMessage('Alerts need browser permission.'); }
   };
   return <div className="settings-panel">
+    <div className="settings-intro">
+      <span className="settings-mark"><span aria-hidden="true">⚙</span></span>
+      <div><h3>App settings</h3><p>Make PaySphere feel right for you.</p></div>
+    </div>
     <section className="setting-group">
-      <div className="setting-title"><b>Appearance</b><small>Theme</small></div>
-      <div className="setting-choices">{[['light', 'Light'], ['dark', 'Dark'], ['system', 'System']].map(([value, label]) =>
-        <button type="button" key={value} className={theme === value ? 'chip on' : 'chip'} onClick={() => setTheme(value)}>{label}</button>)}</div>
+      <div className="setting-title"><b>Appearance</b><small>Choose how the app looks</small></div>
+      <div className="setting-choices" role="group" aria-label="Appearance">{[['light', 'Light'], ['dark', 'Dark'], ['system', 'System']].map(([value, label]) =>
+        <button type="button" key={value} aria-pressed={theme === value} className={theme === value ? 'chip on' : 'chip'} onClick={() => setTheme(value)}>{label}</button>)}</div>
       {theme === 'system' && <small className="muted">Use your device theme</small>}
     </section>
     <section className="setting-group">
       <div className="setting-title"><b>Language</b></div>
-      <div className="setting-choices">{[['en', 'English'], ['hi', 'हिन्दी']].map(([value, label]) =>
-        <button type="button" key={value} className={language === value ? 'chip on' : 'chip'} onClick={() => setLanguage(value)}>{label}</button>)}</div>
+      <div className="setting-choices" role="group" aria-label="Language">{[['en', 'English'], ['hi', 'हिन्दी']].map(([value, label]) =>
+        <button type="button" key={value} aria-pressed={language === value} className={language === value ? 'chip on' : 'chip'} onClick={() => setLanguage(value)}>{label}</button>)}</div>
     </section>
     <label className="setting-toggle"><span><b>Hide amounts in activity</b><small>Mask amounts in transaction lists</small></span><input type="checkbox" checked={hideActivityAmounts} onChange={(e) => setHideActivityAmounts(e.target.checked)} /></label>
     <label className="setting-toggle"><span><b>Reduce motion</b><small>Use simpler animations</small></span><input type="checkbox" checked={reduceMotion} onChange={(e) => setReduceMotion(e.target.checked)} /></label>

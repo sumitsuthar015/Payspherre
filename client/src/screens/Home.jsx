@@ -1,4 +1,6 @@
+import { useState } from 'react';
 import Icon from '../components/Icon.jsx';
+import Receipt from '../components/Receipt.jsx';
 import { Rows } from './History.jsx';
 import MerchantList from './MerchantList.jsx';
 
@@ -8,6 +10,7 @@ const ACTIONS = [['To mobile', 'phone', true], ['To bank', 'bank', true], ['To s
 const BILLS = [['mobile', 'Mobile', 'phone'], ['electricity', 'Electricity', 'bolt'], ['fastag', 'FASTag', 'car'], ['broadband', 'Broadband', 'wifi']];
 
 export default function Home({ upiId, account, history, people, merchants, onTransfer, onBalance, onScan, onSend, onPerson, onHistory, onBill, onAllBills, onAllPeople, onMoney, onMerchantPay }) {
+  const [selectedTransaction, setSelectedTransaction] = useState(null);
   return (
     <>
       <div className="row">
@@ -61,7 +64,8 @@ export default function Home({ upiId, account, history, people, merchants, onTra
         </div>
       </section>
       <div className="row"><h2>Recent activity</h2><button className="chip" onClick={onHistory}>History</button></div>
-      <Rows rows={history.slice(0, 4)} />
+      <Rows rows={history.slice(0, 4)} onSelect={setSelectedTransaction} />
+      {selectedTransaction && <Receipt transaction={selectedTransaction} close={() => setSelectedTransaction(null)} />}
     </>
   );
 }

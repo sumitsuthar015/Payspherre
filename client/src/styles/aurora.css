@@ -1,0 +1,239 @@
+/* PaySphere "Aurora" look: deep violet glass, glowing accents, lots of motion.
+   Loaded last, so it restyles the older screens without touching their code. */
+:root {
+  --bg-1: #0c0922; --bg-2: #171046; --text: #f2efff; --muted: #a8a2d3; --line: rgb(255 255 255 / .11);
+  --glass: rgb(255 255 255 / .065); --glass-2: rgb(255 255 255 / .1); --glass-solid: #17133a;
+  --accent: #8b7bff; --accent-2: #3fd0ff; --pink: #ff7ad9; --good: #3ddc97; --bad: #ff6b8a;
+  --brand: #7c5cff; --brand-2: #8b7bff; --shadow: 0 14px 34px rgb(5 2 30 / .45);
+}
+html[data-theme="light"] {
+  --bg-1: #f5f2ff; --bg-2: #e6efff; --text: #1b1640; --muted: #6b6694; --line: rgb(80 60 200 / .14);
+  --glass: rgb(255 255 255 / .78); --glass-2: rgb(255 255 255 / .95); --glass-solid: #ffffff;
+  --accent: #6b4df5; --accent-2: #19a6e8; --good: #12a56b; --bad: #e0305a; --brand: #6b4df5; --brand-2: #8b6cff;
+  --shadow: 0 12px 30px rgb(86 64 190 / .16);
+}
+html body:has(.phone) {
+  color: var(--text); background: linear-gradient(160deg, var(--bg-1), var(--bg-2)) fixed;
+}
+html body:has(.phone)::before, html body:has(.phone)::after {
+  content: ''; position: fixed; z-index: -1; border-radius: 50%; filter: blur(70px); opacity: .55; pointer-events: none; animation: aurora 16s ease-in-out infinite alternate;
+}
+html body:has(.phone)::before { width: 340px; height: 340px; left: -90px; top: -60px; background: #6c4bff; }
+html body:has(.phone)::after { width: 320px; height: 320px; right: -100px; bottom: 6%; background: #12a9ff; animation-delay: -7s; }
+html[data-theme="light"] body:has(.phone)::before, html[data-theme="light"] body:has(.phone)::after { opacity: .28; }
+@keyframes aurora { from { transform: translate(0, 0) scale(1); } to { transform: translate(60px, 50px) scale(1.25); } }
+
+html body .phone { color: var(--text); padding-bottom: 104px; position: relative; font-family: 'Instrument Sans', system-ui, sans-serif; }
+html body .phone .muted, html body .phone small, html body .sheet .muted, html body .sheet small { color: var(--muted); }
+html body .phone h1, html body .phone h2, html body .sheet h2 { color: var(--text); letter-spacing: -.01em; }
+
+/* Header */
+html body .phone .top { background: color-mix(in srgb, var(--bg-1) 72%, transparent); border-bottom: 1px solid var(--line); color: var(--text); }
+html body .phone .top .brand { font-weight: 700; letter-spacing: .01em; }
+html body .phone .top .brand i { background: linear-gradient(135deg, var(--accent), var(--accent-2)); -webkit-background-clip: text; background-clip: text; color: transparent; display: inline-block; animation: spin-slow 9s linear infinite; margin-right: 6px; }
+@keyframes spin-slow { to { transform: rotate(360deg); } }
+html body .phone .avatar { background: linear-gradient(135deg, var(--accent), var(--pink)); box-shadow: 0 6px 16px rgb(124 92 255 / .45); }
+html body .phone .round, html body .phone .bell-button { background: var(--glass); color: var(--text); border: 1px solid var(--line); }
+
+/* Surfaces */
+html body .phone .card, html body .phone .list, html body .phone ul.card, html body .phone .money-tools, html body .phone .settings-panel,
+html body .phone .profile .who, html body .sheet .card, html body .phone .item, html body .phone .notification {
+  background: var(--glass); color: var(--text); border: 1px solid var(--line); box-shadow: var(--shadow); backdrop-filter: blur(16px);
+}
+html body .sheet .card { background: var(--glass-solid); }
+html body .sheet { background: rgb(6 3 24 / .55); }
+html body .sheet > .card::before { background: var(--line); }
+html body .phone li { border-color: var(--line); }
+html body .phone .list > button, html body .phone .list > a, html body .phone .money-action, html body .phone button.item {
+  background: transparent; color: var(--text); border-color: var(--line); box-shadow: none; border-radius: 0;
+}
+html body .phone .list > button:hover, html body .phone .money-action:hover { background: var(--glass-2); box-shadow: none; }
+html body .phone .list em, html body .phone .item em { background: rgb(61 220 151 / .16); color: var(--good); }
+html body .phone .in { color: var(--good); }
+html body .phone .bubble { background: linear-gradient(135deg, rgb(139 123 255 / .28), rgb(63 208 255 / .2)); color: var(--accent-2); border: 1px solid var(--line); }
+html body .phone .bubble.ok { background: rgb(61 220 151 / .16); color: var(--good); }
+html body .phone .bubble.bad { background: rgb(255 107 138 / .16); color: var(--bad); }
+html body .phone .bubble.plain { background: var(--glass); color: var(--muted); }
+html body .phone .error, html body .sheet .error { color: var(--bad); }
+html body .phone .notice { background: rgb(61 220 151 / .14); color: var(--text); border: 1px solid rgb(61 220 151 / .3); }
+
+/* Buttons, chips, inputs */
+html body .phone button, html body .sheet button { background: linear-gradient(135deg, var(--brand), #4f8bff); border-color: transparent; color: #fff; transition: transform .16s, box-shadow .2s, filter .2s; }
+html body .phone button:not(:disabled):hover, html body .sheet button:not(:disabled):hover { filter: brightness(1.08); }
+html body .phone form button:not(.ghost):not([type=button]), html body .sheet .card > button:not(.ghost), html body .phone .pay-button { background: linear-gradient(135deg, var(--brand), #4f8bff); box-shadow: 0 10px 24px rgb(108 75 255 / .38); }
+html body .phone button.ghost, html body .sheet button.ghost { background: transparent; color: var(--text); border: 1px solid var(--line); box-shadow: none; }
+html body .phone button.chip, html body .phone .chip, html body .sheet .chip { background: var(--glass); color: var(--text); border: 1px solid var(--line); box-shadow: none; }
+html body .phone button.chip.soft { background: rgb(139 123 255 / .2); color: var(--accent); }
+html body .phone button.chip.on, html body .sheet button.chip.on { background: linear-gradient(135deg, var(--brand), #4f8bff); color: #fff; }
+html body .phone input, html body .phone select, html body .sheet input, html body .sheet select { background: var(--glass); color: var(--text); border: 1px solid var(--line); }
+html body .phone input::placeholder, html body .sheet input::placeholder { color: var(--muted); opacity: .8; }
+html body .phone input:focus, html body .sheet input:focus { border-color: var(--accent); box-shadow: 0 0 0 4px rgb(139 123 255 / .22); }
+html body .phone input.amount { background: transparent; }
+html body .phone .app-link.plain { color: var(--accent); background: none; }
+
+/* Home hero: living gradient with a shimmering scan button */
+html body .phone .hero { background: linear-gradient(125deg, #5b3df0, #8a4dff 45%, #19a3ff); background-size: 200% 200%; animation: hero-glow 9s ease-in-out infinite alternate; box-shadow: 0 18px 40px rgb(91 61 240 / .45); border: 1px solid rgb(255 255 255 / .2); transition: transform .25s var(--ease); transform-style: preserve-3d; }
+html body .phone .hero h1 { color: #fff; font-size: 1.7rem; line-height: 1.12; }
+html body .phone .hero p { color: rgb(255 255 255 / .85); }
+html body .phone .hero span { background: rgb(255 255 255 / .18); color: #fff; backdrop-filter: blur(8px); }
+html body .phone button.scan { background: #fff; color: #4a2fd0; box-shadow: 0 8px 20px rgb(0 0 0 / .25); }
+html body .phone button.tile, html body .phone .person-button { background: var(--glass); color: var(--text); border: 1px solid var(--line); box-shadow: none; backdrop-filter: blur(10px); }
+html body .phone button.person-button { background: transparent; border: 0; }
+html body .phone button.tile .bubble { width: 46px; height: 46px; border-radius: 16px; }
+html body .phone button.tile:hover { border-color: var(--accent); box-shadow: 0 10px 24px rgb(108 75 255 / .3); }
+html body .phone .skeleton i { background: linear-gradient(100deg, var(--glass) 30%, var(--glass-2) 50%, var(--glass) 70%); background-size: 200% 100%; }
+
+/* Ripple from useRipple */
+.ripple { position: absolute; border-radius: 50%; background: rgb(255 255 255 / .35); transform: scale(0); animation: ripple-out .65s ease-out forwards; pointer-events: none; }
+@keyframes ripple-out { to { transform: scale(1); opacity: 0; } }
+
+/* ---------- Bottom dock with the glowing scan button ---------- */
+html body .phone nav.dock { position: fixed; z-index: 10; left: 12px; right: 12px; bottom: 12px; max-width: 396px; margin: 0 auto; padding: 8px 6px; border: 1px dashed rgb(139 123 255 / .45); border-radius: 26px; align-items: flex-end;
+  background: color-mix(in srgb, var(--bg-1) 78%, transparent); backdrop-filter: blur(22px); box-shadow: 0 -4px 40px rgb(108 75 255 / .28), var(--shadow); }
+html body .phone nav.dock button { background: none; box-shadow: none; color: var(--muted); font-size: .72rem; padding: 8px 2px; border-radius: 16px; }
+html body .phone nav.dock button.on { color: var(--accent); transform: translateY(-2px); }
+html body .phone nav.dock button.on::before { top: -8px; height: 3px; background: var(--accent); box-shadow: 0 0 12px var(--accent); }
+.dock-gap { flex: 0 0 72px; }
+html body .phone nav.dock .dock-scan { position: absolute; left: 50%; top: -30px; transform: translateX(-50%); width: 68px; height: 68px; flex: none; padding: 0; margin: 0; border-radius: 50%; display: grid; place-items: center;
+  background: radial-gradient(circle at 30% 25%, #c9bfff, #8b7bff 62%, #6a52f0); color: #fff; border: 4px solid var(--bg-1); box-shadow: 0 0 0 1px rgb(139 123 255 / .5), 0 10px 30px rgb(139 123 255 / .65); animation: scan-glow 2.6s ease-in-out infinite; }
+html body .phone nav.dock .dock-scan svg { width: 30px; height: 30px; stroke-width: 2; }
+html body .phone nav.dock .dock-scan:active { transform: translateX(-50%) scale(.92); }
+html body .phone nav.dock .dock-scan::after { content: ''; position: absolute; inset: -9px; border-radius: 50%; border: 2px solid rgb(139 123 255 / .55); animation: ring 2.6s ease-out infinite; }
+@keyframes scan-glow { 0%, 100% { box-shadow: 0 0 0 1px rgb(139 123 255 / .5), 0 10px 30px rgb(139 123 255 / .55); } 50% { box-shadow: 0 0 0 1px rgb(139 123 255 / .7), 0 12px 42px rgb(139 123 255 / .95); } }
+@keyframes ring { 0% { transform: scale(.85); opacity: .9; } 100% { transform: scale(1.35); opacity: 0; } }
+
+/* ---------- AI helper ---------- */
+html body .phone .ai-fab { position: fixed; z-index: 9; right: max(14px, calc(50% - 196px)); bottom: 100px; display: flex; align-items: center; gap: 6px; padding: 10px 14px 10px 10px; margin: 0; border-radius: 999px; font-size: .8rem; font-weight: 700;
+  background: linear-gradient(135deg, var(--pink), var(--brand) 55%, var(--accent-2)); box-shadow: 0 10px 28px rgb(255 122 217 / .4); animation: float 3.2s ease-in-out infinite; }
+.ai-fab svg { width: 20px; height: 20px; }
+.ai-panel { position: fixed; z-index: 40; inset: 0; max-width: 420px; margin: 0 auto; display: flex; flex-direction: column; background: var(--glass-solid); color: var(--text); font-family: 'Instrument Sans', system-ui, sans-serif; animation: sheet-up .4s var(--ease) both; box-shadow: 0 0 80px rgb(0 0 0 / .5); }
+.ai-panel::before { content: ''; position: absolute; inset: 0; z-index: -1; background: radial-gradient(circle at 80% -10%, rgb(139 123 255 / .35), transparent 55%), radial-gradient(circle at 0% 100%, rgb(63 208 255 / .18), transparent 50%); }
+.ai-head { display: flex; align-items: center; gap: 12px; padding: 14px 16px; border-bottom: 1px solid var(--line); }
+.ai-head > span:nth-child(2) { display: flex; flex-direction: column; flex: 1; }
+.ai-head small { color: var(--muted); }
+.ai-orb { width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; background: conic-gradient(from 0deg, var(--pink), var(--accent), var(--accent-2), var(--pink)); animation: spin-slow 6s linear infinite; }
+.ai-orb svg { animation: spin-slow 6s linear infinite reverse; }
+.ai-panel button { font: inherit; cursor: pointer; }
+.ai-close { background: var(--glass); color: var(--text); border: 1px solid var(--line); border-radius: 50%; width: 34px; height: 34px; }
+.ai-feed { flex: 1; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+.ai-msg { max-width: 86%; display: flex; flex-direction: column; gap: 8px; animation: rise .35s var(--ease) both; }
+.ai-msg p { margin: 0; padding: 11px 14px; border-radius: 18px; white-space: pre-line; line-height: 1.4; font-size: .92rem; }
+.ai-msg.bot { align-self: flex-start; }
+.ai-msg.bot p { background: var(--glass-2); border: 1px solid var(--line); border-bottom-left-radius: 6px; }
+.ai-msg.me { align-self: flex-end; }
+.ai-msg.me p { background: linear-gradient(135deg, var(--brand), #4f8bff); color: #fff; border-bottom-right-radius: 6px; }
+.ai-actions, .ai-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.ai-actions button { background: transparent; color: var(--accent); border: 1px solid var(--accent); border-radius: 999px; padding: 6px 12px; font-size: .82rem; transition: background .2s, color .2s, transform .15s; }
+.ai-actions button:hover { background: var(--accent); color: #fff; }
+.ai-chips { padding: 6px 16px; overflow-x: auto; flex-wrap: nowrap; scrollbar-width: none; }
+.ai-chips button { flex: none; background: var(--glass); color: var(--text); border: 1px solid var(--line); border-radius: 999px; padding: 7px 12px; font-size: .8rem; }
+.ai-input { display: flex; gap: 8px; padding: 10px 16px 18px; }
+.ai-input input { flex: 1; padding: 12px 14px; border-radius: 999px; border: 1px solid var(--line); background: var(--glass); color: var(--text); font: inherit; }
+.ai-input input:focus { outline: 0; border-color: var(--accent); box-shadow: 0 0 0 4px rgb(139 123 255 / .22); }
+.ai-input button { width: 46px; height: 46px; border-radius: 50%; border: 0; color: #fff; background: linear-gradient(135deg, var(--brand), #4f8bff); }
+.ai-input button:disabled { opacity: .45; }
+.ai-typing { display: flex !important; gap: 5px; }
+.ai-typing i { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); animation: dots 1s ease-in-out infinite; }
+.ai-typing i:nth-child(2) { animation-delay: .15s; } .ai-typing i:nth-child(3) { animation-delay: .3s; }
+@keyframes dots { 0%, 100% { transform: translateY(0); opacity: .4; } 50% { transform: translateY(-5px); opacity: 1; } }
+
+/* Lock screen / PIN */
+html body .phone .pin-input { background: var(--glass); }
+html body .phone .lock-screen .mark.ok { background: linear-gradient(135deg, rgb(139 123 255 / .3), rgb(63 208 255 / .25)); color: var(--text); box-shadow: 0 0 40px rgb(139 123 255 / .5); }
+html body .phone .mark.ok { background: rgb(61 220 151 / .18); color: var(--good); }
+html body .phone .mark.bad { background: rgb(255 107 138 / .18); color: var(--bad); }
+html body .phone .login-card, html body .phone .auth-card { background: var(--glass); }
+
+/* Fixes after first look */
+html body .phone .list svg, html body .phone .money-action svg { color: var(--accent); }
+html body .phone .list > button > span, html body .phone .list > button b, html body .phone .who h2 { color: var(--text); }
+html body .phone .who p, html body .phone .list small, html body .phone .mono { color: var(--muted); }
+html body .phone .heading button { padding: 6px 14px; font-size: .8rem; white-space: nowrap; margin: 0; }
+html body .ai-panel .ai-input input { background: var(--glass); color: var(--text); border: 1px solid var(--line); }
+html body .ai-panel .ai-input input:focus { border-color: var(--accent); }
+html body .phone .brand i { margin-right: 8px; }
+html body .phone .qr-button { background: linear-gradient(135deg, var(--brand), #4f8bff); }
+html body .phone .list.menu > button > svg { color: var(--accent) !important; }
+html body .phone .track { background: var(--glass-2); }
+html body .phone .track > div { background: linear-gradient(90deg, var(--accent), var(--accent-2)) !important; }
+
+/* ================= "Mint" palette (from the chosen design) =================
+   Lynx white #F9F7F6 · Toxic essence #CEE9BD · Weathered hide #E0D5CF · Arbor vitae #BCC5AD · Chicago #5C5E58 · Black metal #050504 */
+:root, html[data-theme="dark"] {
+  --bg-1: #050504; --bg-2: #11130f; --text: #f4f2ef; --muted: #a5a89c; --line: rgb(255 255 255 / .11);
+  --glass: rgb(255 255 255 / .06); --glass-2: rgb(255 255 255 / .1); --glass-solid: #12140f;
+  --accent: #cee9bd; --accent-2: #bcc5ad; --pink: #e0d5cf; --good: #cee9bd; --bad: #ff8a8a;
+  --brand: #cee9bd; --brand-2: #cee9bd; --btn-bg: #cee9bd; --btn-text: #050504; --btn-shadow: 0 10px 24px rgb(206 233 189 / .22);
+  --hero-bg: #cee9bd; --hero-text: #050504; --shadow: 0 14px 34px rgb(0 0 0 / .5); --orb-1: #cee9bd; --orb-2: #e0d5cf; --fab-bg: #cee9bd; --fab-fg: #050504;
+}
+html[data-theme="light"] {
+  --bg-1: #f9f7f6; --bg-2: #efe8e4; --text: #050504; --muted: #5c5e58; --line: rgb(5 5 4 / .09);
+  --glass: rgb(255 255 255 / .85); --glass-2: #ffffff; --glass-solid: #ffffff;
+  --accent: #050504; --accent-2: #5c5e58; --pink: #bcc5ad; --good: #3d7a2a; --bad: #d23a3a;
+  --brand: #050504; --brand-2: #050504; --btn-bg: #050504; --btn-text: #ffffff; --btn-shadow: 0 10px 22px rgb(5 5 4 / .22);
+  --hero-bg: #050504; --hero-text: #ffffff; --shadow: 0 10px 28px rgb(92 70 60 / .1); --orb-1: #cee9bd; --orb-2: #e0d5cf; --fab-bg: #050504; --fab-fg: #cee9bd;
+}
+html body:has(.phone) { background: linear-gradient(170deg, var(--bg-1), var(--bg-2)) fixed; }
+html body:has(.phone)::before { background: var(--orb-1); opacity: .45; }
+html body:has(.phone)::after { background: var(--orb-2); opacity: .5; }
+html[data-theme="dark"] body:has(.phone)::before, html[data-theme="dark"] body:has(.phone)::after { opacity: .16; }
+
+/* Buttons: black pills (mint in dark mode) */
+html body .phone button, html body .sheet button, html body .phone form button:not(.ghost):not([type=button]), html body .sheet .card > button:not(.ghost), html body .phone .pay-button,
+html body .phone button.chip.on, html body .sheet button.chip.on, html body .ai-input button, html body .ai-msg.me p {
+  background: var(--btn-bg); color: var(--btn-text);
+}
+html body .phone form button:not(.ghost):not([type=button]), html body .sheet .card > button:not(.ghost), html body .phone .pay-button { box-shadow: var(--btn-shadow); }
+html body .phone button.ghost, html body .sheet button.ghost { background: transparent; color: var(--text); border: 1px solid var(--line); }
+html body .phone button.chip, html body .phone .chip, html body .sheet .chip { background: var(--glass-2); color: var(--text); }
+html body .phone button.chip.soft { background: #cee9bd; color: #050504; }
+html body .phone button.chip.on, html body .sheet button.chip.on { background: var(--btn-bg); color: var(--btn-text); }
+html body .phone .round, html body .phone .bell-button { background: var(--glass-2); color: var(--text); }
+html body .phone .avatar { background: #cee9bd; color: #050504; box-shadow: none; border: 1px solid var(--line); }
+html body .phone .qr-button { background: var(--btn-bg); color: var(--btn-text); }
+html body .phone .top .brand i { background: none; color: var(--text); -webkit-background-clip: initial; animation-duration: 14s; }
+html body .phone .list svg, html body .phone .money-action svg, html body .phone .list.menu > button > svg { color: var(--text) !important; }
+html body .phone .list.menu > button > svg:last-child { color: var(--muted) !important; }
+html body .phone .bubble { background: #cee9bd; color: #050504; border: 0; }
+html[data-theme="light"] .phone .bubble.plain, html body .phone .bubble.plain { background: #e0d5cf; color: #050504; }
+html body .phone .bubble.ok { background: #cee9bd; color: #1f4a12; }
+html body .phone .bubble.bad { background: #f6d3d3; color: #a12b2b; }
+html body .phone .list em, html body .phone .item em { background: #cee9bd; color: #050504; }
+html body .phone .in { color: var(--good); }
+html body .phone .notice { background: #cee9bd; color: #050504; border: 0; }
+html body .phone input:focus, html body .sheet input:focus, html body .ai-panel .ai-input input:focus { border-color: var(--text); box-shadow: 0 0 0 4px rgb(206 233 189 / .5); }
+html body .phone .app-link.plain, html body .phone .ai-actions button { color: var(--text); }
+html body .phone .track > div { background: var(--text) !important; }
+html body .phone .track { background: rgb(92 94 88 / .18); }
+
+/* Hero: a black card with mint sunburst lines, like the sample's first screen */
+html body .phone .hero { background: #050504; color: #fff; border: 0; animation: none; box-shadow: 0 18px 36px rgb(5 5 4 / .28); position: relative; }
+html body .phone .hero::before { content: ''; position: absolute; z-index: -1; inset: auto -30% -90% -30%; height: 220%; width: auto; border-radius: 50%; background: repeating-conic-gradient(from 0deg at 50% 100%, rgb(206 233 189 / .5) 0 .7deg, transparent .7deg 5deg); -webkit-mask-image: radial-gradient(circle at 50% 100%, #000 0, transparent 70%); mask-image: radial-gradient(circle at 50% 100%, #000 0, transparent 70%); animation: spin-burst 60s linear infinite; transform-origin: 50% 100%; }
+html body .phone .hero::after { display: none; }
+@keyframes spin-burst { to { transform: rotate(360deg); } }
+html body .phone .hero h1, html body .phone .hero p { color: #fff; }
+html body .phone .hero span { background: #cee9bd; color: #050504; }
+html body .phone button.scan { background: #cee9bd; color: #050504; box-shadow: 0 8px 20px rgb(0 0 0 / .3); }
+html body .phone button.scan::after { background: linear-gradient(100deg, transparent 30%, rgb(255 255 255 / .6) 50%, transparent 70%); }
+html body .phone button.tile { background: var(--glass-2); }
+html body .phone button.tile:hover { border-color: var(--text); box-shadow: 0 10px 24px rgb(5 5 4 / .12); }
+
+/* Dock: cream pill with a black "+"-style scan button */
+html body .phone nav.dock { border: 0; background: var(--glass-2); box-shadow: 0 14px 40px rgb(5 5 4 / .16); }
+html body .phone nav.dock button { background: none; color: var(--muted); }
+html body .phone nav.dock button.on { color: var(--text); font-weight: 700; }
+html body .phone nav.dock button.on::before { background: #cee9bd; box-shadow: 0 0 0 1px var(--text); }
+html body .phone nav.dock .dock-scan { background: var(--fab-bg); color: var(--fab-fg); border: 5px solid var(--bg-1); box-shadow: 0 10px 26px rgb(5 5 4 / .35); animation: fab-bob 3s ease-in-out infinite; }
+html body .phone nav.dock .dock-scan::after { border-color: #cee9bd; }
+@keyframes fab-bob { 0%, 100% { translate: 0 0; } 50% { translate: 0 -3px; } }
+
+/* AI helper */
+html body .phone .ai-fab { background: #cee9bd; color: #050504; box-shadow: 0 10px 24px rgb(5 5 4 / .22); }
+.ai-panel::before { background: radial-gradient(circle at 85% -10%, rgb(206 233 189 / .55), transparent 55%), radial-gradient(circle at 0% 100%, rgb(224 213 207 / .6), transparent 50%); }
+html[data-theme="dark"] .ai-panel::before { opacity: .35; }
+.ai-orb { background: conic-gradient(from 0deg, #cee9bd, #e0d5cf, #bcc5ad, #cee9bd); color: #050504; }
+.ai-msg.bot p { background: var(--glass-2); }
+.ai-actions button { border-color: var(--text); background: transparent; }
+.ai-actions button:hover { background: var(--text); color: var(--bg-1); }
+html body .phone .lock-screen .mark.ok { background: #cee9bd; color: #050504; box-shadow: 0 0 40px rgb(206 233 189 / .6); }
+html body .phone .mark.ok { background: #cee9bd; color: #1f4a12; }

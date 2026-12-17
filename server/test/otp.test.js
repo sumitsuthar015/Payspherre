@@ -18,6 +18,7 @@ function fakeStore() {
     async get(k) { return data.get(k) ?? null; },
     async del(k) { data.delete(k); return 1; },
     async incr(k) { const n = Number(data.get(k) || 0) + 1; data.set(k, String(n)); return n; },
+    async decr(k) { const n = Number(data.get(k) || 0) - 1; data.set(k, String(n)); return n; },
     async expire() { return 1; },
   };
 }

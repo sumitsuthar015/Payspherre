@@ -8,8 +8,9 @@ import AutoPay from './AutoPay.jsx';
 import PinManager from './PinManager.jsx';
 import ScheduledPayments from './ScheduledPayments.jsx';
 import { AppSettings } from '../lib/settings.jsx';
+import AppLockPanel from './AppLockPanel.jsx';
 
-export default function Profile({ me, accounts, onAdd, onBalance, onPrimary, onStatement, logout, token }) {
+export default function Profile({ me, accounts, onAdd, onBalance, onPrimary, onStatement, logout, token, signOut, lockApp, pinOn, onPinSet, onPinRemoved }) {
   const [open, setOpen] = useState(null); // which panel is showing
   const [account, setAccount] = useState(null);
   const [activeMandates, setActiveMandates] = useState(0);
@@ -21,6 +22,7 @@ export default function Profile({ me, accounts, onAdd, onBalance, onPrimary, onS
   }, [token]);
 
   const menu = [
+    ['lock', `App lock PIN (${pinOn ? 'on' : 'off'})`, () => setOpen('applock')],
     ['pin', 'Manage UPI PIN', () => setOpen('pin')],
     ['repeat', `AutoPay mandates (${activeMandates} active)`, () => setOpen('autopay')],
     ['calendar', 'Scheduled payments', () => setOpen('scheduled')],
@@ -58,7 +60,8 @@ export default function Profile({ me, accounts, onAdd, onBalance, onPrimary, onS
           <button key={icon} onClick={action}><Icon name={icon} /><span>{label}</span><Icon name="next" /></button>
         ))}
       </div>
-      {settingsOpen && <AppSettings />}
+      {settingsOpen && <><AppSettings /><div className="list menu"><button onClick={() => setOpen('applock')}><Icon name="lock" /><span>App lock PIN • {pinOn ? 'On' : 'Off'}</span><Icon name="next" /></button></div></>}
+      {open === 'applock' && <AppLockPanel token={token} pinSet={pinOn} logout={logout} close={close} onPinSet={onPinSet} onPinRemoved={onPinRemoved} onLockNow={lockApp} />}
 
       {account && (
         <Sheet title={`${account.bankName} •••• ${account.last4}`} close={close}>
@@ -77,7 +80,7 @@ export default function Profile({ me, accounts, onAdd, onBalance, onPrimary, onS
           <p className="muted">PaySphere is a demo. All banks, money and billers are fake.</p>
           <p className="muted">Change your PIN with your current PIN, or reset it by verifying your linked demo debit card in Manage UPI PIN.</p>
           <a className="app-link plain" href="/">Go to demo bank</a>
-          <button onClick={logout}>Log out</button>
+          <button onClick={signOut}>Log out</button>
         </Sheet>
       )}
     </div>

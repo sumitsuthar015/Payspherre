@@ -2,6 +2,7 @@ import express from 'express';
 import { bank } from './routes/bank.js';
 import { admin } from './routes/admin.js';
 import { upi } from './routes/upi.js';
+import { appLock } from './routes/appLock.js';
 import { pay } from './routes/pay.js';
 import { rewards } from './routes/rewards.js';
 import { more } from './routes/more.js';
@@ -15,6 +16,7 @@ export function createApp() {
   app.use((req, res, next) => { req.body ??= {}; next(); });
   app.use('/api/bank', bank);
   app.use('/api/admin', admin);
+  app.use('/api/upi/app-pin', appLock);
   app.use('/api/upi', upi);
   app.use('/api/upi', pay);
   app.use('/api/upi', rewards);

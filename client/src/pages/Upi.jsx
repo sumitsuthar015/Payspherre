@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, rupees, useRun, formData } from '../lib/ui.jsx';
 import '../styles/upi.css';
+import '../styles/aurora.css';
 import Pay from '../screens/Pay.jsx';
 import Bill from '../screens/Bill.jsx';
 import Bills from '../screens/Bills.jsx';
@@ -17,15 +18,55 @@ import Icon from '../components/Icon.jsx';
 import Sheet from '../components/Sheet.jsx';
 import Money from '../screens/Money.jsx';
 import { useSettings } from '../lib/settings.jsx';
+import Assistant from '../screens/Assistant.jsx';
+import MyQr from '../screens/MyQr.jsx';
+import { useRipple } from '../lib/useRipple.js';
+import LockScreen from '../screens/LockScreen.jsx';
+import SetAppPin from '../screens/SetAppPin.jsx';
+import { useAutoLock } from '../lib/useAutoLock.js';
+
+// Where the login lives:
+// - no app PIN: the session token is kept for this browser tab only (sessionStorage), as before
+// - app PIN on: the session token stays in memory only. What the phone keeps (localStorage) is a "lock token"
+//   that can do nothing except open the app with the PIN, so a reload or a new visit asks for the PIN.
+const storage = (kind) => { try { return kind === 'local' ? localStorage : sessionStorage; } catch { return null; } };
+const read = (kind, key) => { try { return storage(kind)?.getItem(key) ?? null; } catch { return null; } };
+const write = (kind, key, value) => { try { value ? storage(kind)?.setItem(key, value) : storage(kind)?.removeItem(key); } catch { /* storage blocked */ } };
 
 export default function Upi() {
-  const [token, setToken] = useState(sessionStorage.getItem('upi'));
-  const save = useCallback((t) => {
-    t ? sessionStorage.setItem('upi', t) : sessionStorage.removeItem('upi');
-    setToken(t);
-  }, []);
-  const logout = useCallback(() => save(null), [save]);
-  return <div className="phone">{token ? <App token={token} logout={logout} /> : <Login onToken={save} />}</div>;
+  const [token, setToken] = useState(read('session', 'upi'));
+  const [lockToken, setLockToken] = useState(read('local', 'upi-lock'));
+  const [forgot, setForgot] = useState(false);
+  const [offerPin, setOfferPin] = useState(false);
+
+  const keepLock = useCallback((value) => { write('local', 'upi-lock', value); setLockToken(value); }, []);
+  const lock = useCallback(() => { write('session', 'upi', null); setToken(null); }, []);
+  const signOut = useCallback(() => { write('session', 'upi', null); keepLock(null); setToken(null); setForgot(false); setOfferPin(false); }, [keepLock]);
+  // An expired session only locks the app when there is a PIN; otherwise the person must log in again
+  const expired = useCallback(() => (lockToken ? lock() : signOut()), [lockToken, lock, signOut]);
+
+  const loggedIn = useCallback((data) => {
+    setToken(data.token);
+    setForgot(false);
+    if (data.lockToken) { keepLock(data.lockToken); write('session', 'upi', null); setOfferPin(false); }
+    else { keepLock(null); write('session', 'upi', data.token); setOfferPin(true); }
+  }, [keepLock]);
+  const pinSet = useCallback((newLock) => { keepLock(newLock); write('session', 'upi', null); setOfferPin(false); }, [keepLock]);
+  const pinRemoved = useCallback(() => { keepLock(null); write('session', 'upi', token); }, [keepLock, token]);
+
+  useAutoLock(Boolean(token && lockToken), lock);
+
+  let page;
+  if (!token && lockToken && !forgot) {
+    page = <LockScreen lockToken={lockToken} onUnlock={setToken} onForgot={() => setForgot(true)} onSignOut={signOut} />;
+  } else if (!token) {
+    page = <Login onLogin={loggedIn} forgot={forgot} onBack={forgot ? () => setForgot(false) : null} />;
+  } else if (offerPin) {
+    page = <SetAppPin token={token} logout={expired} onDone={pinSet} onLater={() => setOfferPin(false)} />;
+  } else {
+    page = <App token={token} logout={expired} signOut={signOut} lockApp={lock} pinOn={Boolean(lockToken)} onPinSet={pinSet} onPinRemoved={pinRemoved} />;
+  }
+  return <div className="phone">{page}</div>;
 }
 
 function Brand({ initials, notifications = [], onNotifications, onProfile }) {
@@ -48,7 +89,7 @@ function Brand({ initials, notifications = [], onNotifications, onProfile }) {
   );
 }
 
-function Login({ onToken }) {
+function Login({ onLogin, forgot, onBack }) {
   const [email, setEmail] = useState('');
   const [authMode, setAuthMode] = useState(null);
   const [error, run] = useRun();
@@ -64,8 +105,8 @@ function Login({ onToken }) {
   const verify = (e) => {
     const code = formData(e).otp;
     run(async () => {
-      const body = { email, otp: code };
-      onToken((await api('/upi/verify', { body })).token);
+      const body = { email, otp: code, ...(forgot && { resetPin: true }) };
+      onLogin(await api('/upi/verify', { body }));
     });
   };
   return (
@@ -74,8 +115,8 @@ function Login({ onToken }) {
       <div className="body">
         {authMode === null ? (
           <form className="card" onSubmit={send} key="email">
-            <h2>Enter your email</h2>
-            <p className="muted">Use the email registered with your demo bank profile. We will email a one-time code.</p>
+            <h2>{forgot ? 'Forgot your app PIN?' : 'Enter your email'}</h2>
+            <p className="muted">{forgot ? 'Verify your email with a one-time code. Your old app PIN will be removed and you can set a new one.' : 'Use the email registered with your demo bank profile. We will email a one-time code.'}</p>
             <input name="email" type="email" autoComplete="email" placeholder="you@example.com" required />
             <button>Get OTP</button>
           </form>
@@ -89,13 +130,14 @@ function Login({ onToken }) {
           </form>
         )}
         {error && <p className="error">{error}</p>}
+        {onBack && <button type="button" className="ghost" onClick={onBack}>Back to PIN screen</button>}
         <a className="app-link plain" href="/">No account? Open one at the demo bank</a>
       </div>
     </>
   );
 }
 
-function App({ token, logout }) {
+function App({ token, logout, signOut, lockApp, pinOn, onPinSet, onPinRemoved }) {
   const { deviceAlerts } = useSettings();
   const deviceAlertsRef = useRef(deviceAlerts);
   const [me, setMe] = useState(null);
@@ -117,6 +159,9 @@ function App({ token, logout }) {
   const [scanning, setScanning] = useState(false);
   const [scanned, setScanned] = useState(null);
   const [money, setMoney] = useState(null);
+  const [helperOpen, setHelperOpen] = useState(false);
+  const [qrOpen, setQrOpen] = useState(false);
+  useRipple();
   const [error, run] = useRun(logout);
   useEffect(() => { deviceAlertsRef.current = deviceAlerts; }, [deviceAlerts]);
   const load = useCallback(async () => {
@@ -183,12 +228,12 @@ function App({ token, logout }) {
     run(load);
   };
 
-  if (!me) return <><Brand /><div className="body">{error ? <p className="error">{error}</p> : <div className="skeleton" aria-label="Loading"><i /><i /><i /></div>}<button className="ghost" onClick={logout}>Log out</button></div></>;
+  if (!me) return <><Brand /><div className="body">{error ? <p className="error">{error}</p> : <div className="skeleton" aria-label="Loading"><i /><i /><i /></div>}<button className="ghost" onClick={signOut}>Log out</button></div></>;
 
   const linked = me.accounts.filter((a) => a.linked);
   const initials = initialsOf(me.name);
   if (linking || linked.length === 0) {
-    return <><Brand initials={initials} notifications={notifications} onNotifications={readNotifications} onProfile={openProfile} /><Link token={token} accounts={me.accounts} logout={logout}
+    return <><Brand initials={initials} notifications={notifications} onNotifications={readNotifications} onProfile={openProfile} /><Link token={token} accounts={me.accounts} logout={logout} signOut={signOut}
       cancel={linked.length ? () => setLinking(false) : null}
       done={async () => { await load(); setLinking(false); }} /></>;
   }
@@ -245,7 +290,7 @@ function App({ token, logout }) {
         {tab === 'rewards' && <Rewards token={token} account={linked[0]} logout={logout} onBill={openBill} />}
         {tab === 'profile' && (
           <Profile me={me} accounts={linked} onAdd={() => setLinking(true)} onBalance={setBalanceFor}
-            onPrimary={makePrimary} onStatement={setStatementFor} logout={logout} token={token} />
+            onPrimary={makePrimary} onStatement={setStatementFor} logout={logout} token={token} signOut={signOut} lockApp={lockApp} pinOn={pinOn} onPinSet={onPinSet} onPinRemoved={onPinRemoved} />
         )}
         {error && <p className="error">{error}</p>}
       </div>
@@ -258,16 +303,28 @@ function App({ token, logout }) {
       )}
       {statementFor && <Statement token={token} account={statementFor} logout={logout} close={() => setStatementFor(null)} />}
       {balanceFor && <Balance token={token} account={balanceFor} logout={logout} close={() => setBalanceFor(null)} />}
-      <nav>
-        {[['home', 'home'], ['history', 'history'], ['rewards', 'gift'], ['profile', 'user']].map(([t, icon]) => (
-          <button key={t} className={tab === t ? 'on' : ''} onClick={() => go(t)}><Icon name={icon} />{t[0].toUpperCase() + t.slice(1)}</button>
+      <button className="ai-fab" aria-label="Ask the PaySphere helper" onClick={() => setHelperOpen(true)}><Icon name="spark" /><span>Ask AI</span></button>
+      {helperOpen && <Assistant me={me} history={history} people={people} close={() => setHelperOpen(false)} go={{
+        scan: () => setScanning(true), send: () => setSending(true), balance: () => setBalanceFor(linked[0]),
+        history: () => go('history'), profile: () => go('profile'), rewards: () => go('rewards'), bills: () => setBillsOpen(true),
+        money: setMoney, transfer: setTransfer, pay: payPerson, person: setPerson, myQr: () => setQrOpen(true),
+      }} />}
+      {qrOpen && <Sheet title="My QR code" close={() => setQrOpen(false)}><MyQr upiId={me.upiId} name={me.name} /></Sheet>}
+      <nav className="dock">
+        {[['home', 'home', 'Home'], ['history', 'history', 'History']].map(([t, icon, label]) => (
+          <button key={t} className={tab === t ? 'on' : ''} onClick={() => go(t)}><Icon name={icon} />{label}</button>
+        ))}
+        <span className="dock-gap" aria-hidden="true" />
+        <button className="dock-scan" aria-label="Scan any QR" onClick={() => setScanning(true)}><Icon name="scan" /></button>
+        {[['rewards', 'gift', 'Rewards'], ['profile', 'user', 'Profile']].map(([t, icon, label]) => (
+          <button key={t} className={tab === t ? 'on' : ''} onClick={() => go(t)}><Icon name={icon} />{label}</button>
         ))}
       </nav>
     </>
   );
 }
 
-function Link({ token, accounts, logout, cancel, done }) {
+function Link({ token, accounts, logout, signOut, cancel, done }) {
   const [error, run] = useRun(logout);
   const submit = (e) => {
     const { confirmPin, ...body } = formData(e);
@@ -292,7 +349,7 @@ function Link({ token, accounts, logout, cancel, done }) {
         {error && <p className="error">{error}</p>}
         <button disabled={accounts.length === 0}>Link account</button>
         {cancel && <button type="button" className="ghost" onClick={cancel}>Cancel</button>}
-        <button type="button" className="ghost" onClick={logout}>Log out</button>
+        <button type="button" className="ghost" onClick={signOut}>Log out</button>
       </form>
     </div>
   );

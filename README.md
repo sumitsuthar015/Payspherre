@@ -224,3 +224,18 @@ Not suitable for real users:
 - The setup above runs development servers, not a production deployment.
 
 Never commit `.env` files. If a secret is ever shared, replace it.
+
+## App lock PIN (4 digits) and what is hashed
+
+- After the email OTP login the app offers "Set app PIN" (or "Set it later"). It can also be set, changed, removed or used with "Lock app now" from Profile → App lock PIN.
+- With a PIN on, the phone keeps only a *lock token* that can do nothing except `POST /api/upi/app-pin/unlock`. The real session token lives in memory, so reload / new visit / 3 min idle / 30 s in background asks for the PIN.
+- The server checks the PIN (bcrypt over an HMAC with `APP_PIN_PEPPER`, falls back to `SESSION_SECRET`), max 5 wrong tries per 15 minutes. Changing or removing the PIN invalidates old lock tokens.
+- "Forgot PIN" = log in with email OTP again; the old PIN is removed.
+- Routes: `/api/upi/app-pin/{unlock,set,change,remove}`; `/api/upi/verify` may return `lockToken`; `/api/upi/me` returns `appPinSet`.
+- Stored as hashes: staff/customer passwords, UPI PIN, CVV, OTP, app PIN. Card number, account number, email, mobile and balances are NOT hashed because the app must show them back (Atlas encrypts disk at rest).
+
+## Aurora look, scan dock and PaySphere Helper
+
+- `client/src/styles/aurora.css` is the whole look: cream, mint green and black (palette from the chosen design) with animations and button ripples. Light is the default; Dark and System are in Profile → App settings.
+- The bottom dock has the glowing **Scan** button in the middle (opens the QR scanner).
+- **Ask AI** button (bottom right) opens the helper chat. It is a built-in, keyword-based helper in `client/src/lib/assistant.js` (free, offline, nothing is sent anywhere). It explains payments/safety, summarises spending and recent transactions from the user's own history, and can open screens (scanner, bills, profile…). To teach it more answers, add rules in that file.

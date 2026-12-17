@@ -13,13 +13,11 @@ export function Rows({ rows, onSelect }) {
         const failed = r.status === 'failed';
         const kind = failed ? 'bad' : r.sent ? '' : 'ok';
         return (
-          <li key={r.id} className={onSelect ? 'transaction-row clickable' : 'transaction-row'} role={onSelect ? 'button' : undefined} tabIndex={onSelect ? 0 : undefined}
-            onClick={onSelect ? () => onSelect(r) : undefined}
-            onKeyDown={onSelect ? (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelect(r); } } : undefined}>
+          <li key={r.id} className={onSelect ? 'transaction-row clickable' : 'transaction-row'}>
             <i className={`bubble ${kind}`}><Icon name={failed ? 'alert' : r.sent ? 'up' : 'down'} /></i>
             <span><b>{r.name}</b><small>{new Date(r.at).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })} · {failed ? 'Payment failed' : r.self ? 'Self transfer' : r.sent ? 'Sent' : 'Received'}{r.note && ` · ${r.note}`}</small></span>
-            <b className={kind === 'ok' ? 'in' : ''}>{failed ? '' : hideActivityAmounts ? '••••' : `${r.sent ? '-' : '+'}${rupees(r.amountPaise)}`}</b>
-            {onSelect && <Icon name="next" />}
+            {!failed && !hideActivityAmounts && <b className={kind === 'ok' ? 'in' : ''}>{`${r.sent ? '-' : '+'}${rupees(r.amountPaise)}`}</b>}
+            {onSelect && <button type="button" className="transaction-open" aria-label={`View transaction with ${r.name}`} onClick={() => onSelect(r)}><Icon name="next" /></button>}
           </li>
         );
       })}

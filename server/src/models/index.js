@@ -8,6 +8,9 @@ export const Customer = model('Customer', new Schema({
   mobile: { type: String, required: true, unique: true },
   email: { type: String, lowercase: true, trim: true, unique: true, sparse: true },
   passwordHash: { type: String, required: true },
+  // 4-digit app lock PIN: only a keyed hash is stored, and it is left out of normal queries
+  appPinHash: { type: String, select: false },
+  appPinVersion: { type: Number, default: 0 },
   isMerchant: { type: Boolean, default: false },
   merchantCategory: String,
   merchantDescription: String,

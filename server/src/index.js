@@ -1,8 +1,8 @@
 import mongoose from 'mongoose';
 import { createApp } from './app.js';
-import { redis } from './redis.js';
-import { runDueMandates } from './autopay.js';
-import { startRealtime } from './realtime.js';
+import { redis } from './config/redis.js';
+import { runDueMandates } from './services/autopay.js';
+import { startRealtime } from './routes/realtime.js';
 
 for (const k of ['MONGO_URI', 'REDIS_URL', 'SESSION_SECRET']) {
   if (!process.env[k]) throw new Error(`Set ${k} in .env`);

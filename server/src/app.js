@@ -1,12 +1,12 @@
 import express from 'express';
-import { bank } from './bank.js';
-import { admin } from './admin.js';
-import { upi } from './upi.js';
-import { pay } from './pay.js';
-import { rewards } from './rewards.js';
-import { more } from './more.js';
-import { realtime } from './realtime.js';
-import { security } from './security.js';
+import { bank } from './routes/bank.js';
+import { admin } from './routes/admin.js';
+import { upi } from './routes/upi.js';
+import { pay } from './routes/pay.js';
+import { rewards } from './routes/rewards.js';
+import { more } from './routes/more.js';
+import { realtime } from './routes/realtime.js';
+import { security } from './middleware/security.js';
 
 export function createApp() {
   const app = express();

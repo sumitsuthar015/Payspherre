@@ -3,11 +3,12 @@ import assert from 'node:assert/strict';
 
 process.env.SESSION_SECRET ||= 'test-session-secret-that-is-not-for-production';
 process.env.NODE_ENV ||= 'test';
-process.env.ALLOW_DEMO_OTP = 'true';
+process.env.BREVO_API_KEY = 'test-key';
+process.env.BREVO_SENDER_EMAIL = 'sender@example.test';
 
 const [{ createApp }, { sign }, { redis }, mongooseModule, bcryptModule, modelModule] = await Promise.all([
-  import('../src/app.js'), import('../src/auth.js'), import('../src/redis.js'),
-  import('mongoose'), import('bcryptjs'), import('../src/models.js'),
+  import('../src/app.js'), import('../src/middleware/auth.js'), import('../src/config/redis.js'),
+  import('mongoose'), import('bcryptjs'), import('../src/models/index.js'),
 ]);
 const mongoose = mongooseModule.default;
 
@@ -79,9 +80,19 @@ test('API payment debits and credits accounts in a database transaction', { skip
   const approved = await request(base, `/admin/deposits/${deposit.data._id}/approve`, { token: sign(manager.id, 'manager'), body: {} });
   assert.equal(approved.status, 200);
 
+  // Brevo is replaced by a stub that remembers the last email, so the test can read the OTP from it
+  const realFetch = globalThis.fetch;
+  let lastMail;
+  globalThis.fetch = async (url, init) => String(url).startsWith('https://api.brevo.com')
+    ? (lastMail = JSON.parse(init.body), { ok: true })
+    : realFetch(url, init);
+  t.after(() => { globalThis.fetch = realFetch; });
+
   const loginUpi = async (email, account) => {
     const sent = await request(base, '/upi/otp', { body: { email } });
-    const verified = await request(base, '/upi/verify', { body: { email, otp: sent.data.demoOtp } });
+    assert.equal(sent.status, 200);
+    const otp = lastMail.textContent.match(/OTP is (\d{6})/)[1];
+    const verified = await request(base, '/upi/verify', { body: { email, otp } });
     const linked = await request(base, '/upi/link', { token: verified.data.token, body: {
       accountId: account.id, last6: account.card.number.slice(-6), expiry: account.card.expiry, pin: '123456',
     } });

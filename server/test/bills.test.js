@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { isBillRef, demoBill } from '../src/lib.js';
+import { isBillRef, demoBill } from '../src/utils/lib.js';
 
 test('bill reference numbers are checked per biller', () => {
   assert.ok(isBillRef('mobile', '9000000000'));

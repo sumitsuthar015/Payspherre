@@ -8,10 +8,6 @@ coverage/
 .env
 .env.*
 !.env.example
-server/secrets/*
-!server/secrets/.gitignore
-*firebase-adminsdk*.json
-*service-account*.json
 *.pem
 *.key
 

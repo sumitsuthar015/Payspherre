@@ -45,21 +45,37 @@ A demo UPI payment app with its own demo bank, built as a student project.
 | Frontend | React, Vite |
 | Backend | Node.js, Express |
 | Database | MongoDB (Mongoose) |
-| Rate limits and OTP | Redis, optional Python email OTP service |
+| Rate limits and OTP codes | Redis |
+| Email (OTP) | Brevo transactional email API |
 | Authentication | JWT, bcrypt |
 | QR codes | qrcode, jsQR |
 
-UPI sign-in uses a one-time code delivered to the email saved on the customer's demo bank profile.
+UPI sign-in uses a one-time code emailed through Brevo to the address saved on the customer's demo bank profile.
 
 ## Project structure
 
     paysphere/
-      client/          React app (bank, staff and UPI screens)
+      client/                     React app (Vite)
+        public/                   icons, web app manifest, service worker
         src/
-      server/          Express API
+          main.jsx                starts the app and picks the page from the address
+          pages/                  Bank.jsx (customer), Admin.jsx (staff), Upi.jsx (UPI app shell)
+          screens/                UPI app screens: Home, Pay, History, Rewards, Profile, Bills, Scan ...
+          components/             shared pieces: Icon, Sheet, Receipt, StatementView, FixedDeposits
+          lib/                    helpers: ui.jsx (api calls, formatting), qr.js, csv.js, settings.jsx
+          styles/                 style.css (bank and staff), upi.css (UPI app)
+      server/                     Express API
         src/
-        test/
-        secrets/       optional service credentials (ignored by Git)
+          index.js                connects MongoDB and Redis, starts the server
+          app.js                  builds the Express app and the error handler
+          config/                 Redis connection
+          middleware/             auth (JWT, roles, validation), rateLimit, security headers
+          models/                 Mongoose models
+          routes/                 bank, admin, upi, pay, rewards, more, realtime
+          services/               bankService, autopay scheduler, otp, email (Brevo)
+          utils/                  card, account and bill helpers, date helpers
+          scripts/                seed.js (staff users), demo.js (sample data)
+        test/                     automated tests
 
 ## Setup
 
@@ -83,16 +99,27 @@ Copy the example settings file.
 | `SESSION_SECRET` | Long random text used to sign logins |
 | `ALLOWED_ORIGIN` | Production: your website address, so other sites cannot call the API |
 | `TRUST_PROXY` | Set to `1` when nginx sits in front of the API |
-| `OTP_SERVICE_URL`, `OTP_SERVICE_KEY` | Optional Python email OTP service URL and shared API key |
+| `BREVO_API_KEY`, `BREVO_SENDER_EMAIL`, `BREVO_SENDER_NAME` | Brevo email settings for OTP mails (see below) |
+| `OTP_DEV_CONSOLE` | Development only: set `true` to print OTPs in the server window while Brevo is not set up |
 | `EMPLOYEE_PASSWORD`, `MANAGER_PASSWORD` | Used by the seed script |
 
 Generate a session secret:
 
     node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"
 
-For email delivery, configure SMTP for the Python OTP service as described in `otp-service/README.md`, then
-set `OTP_SERVICE_URL` and `OTP_SERVICE_KEY` in `server/.env` and `VITE_OTP_SERVICE=true` in `client/.env`.
-OTP login fails closed when the email service is unavailable; codes are never shown in the app.
+#### Email OTP with Brevo
+
+1. Create a free account at brevo.com and confirm your email.
+2. **Senders, Domains & Dedicated IPs → Senders → Add a sender.** Use an email you own (a Gmail address works) and
+   confirm it through the mail Brevo sends. Put it in `BREVO_SENDER_EMAIL`.
+3. Click your name (top right) → **SMTP & API → API Keys → Generate a new API key.** Put it in `BREVO_API_KEY`.
+4. If Brevo answers 401 and the server log mentions an unrecognised IP address, open **Security → Authorized IPs**
+   in Brevo and add the IP of the computer that runs the server (or deactivate blocking while testing).
+5. Restart the server. A code is valid for 5 minutes, works once, and each address can ask for one code every 30 seconds
+   (5 per hour). Wrong guesses are limited to 5. Only a hashed copy of a code is kept, in Redis.
+
+OTP login fails closed: if Brevo is not set up or fails, nothing is shown in the app. For quick local tests without Brevo,
+set `OTP_DEV_CONSOLE=true`; the code then appears in the server window only (never in production).
 
 Create the staff users `employee1` and `manager1`, then start the server:
 
@@ -116,6 +143,8 @@ Create the staff users `employee1` and `manager1`, then start the server:
     cd server
     npm test
 
+The OTP tests use a fake Redis and a fake Brevo, so no email is sent.
+
 The tests cover helper functions (card, account, PIN, bill number, QR and CSV rules).
 They also cover API role checks. A payment and database transaction integration test runs when
 `TEST_MONGO_URI` points to a disposable MongoDB replica set; it uses and drops the
@@ -124,8 +153,7 @@ They also cover API role checks. A payment and database transaction integration 
 ### Email sign-in, live updates and install
 
 New demo bank profiles collect an email address during registration. Existing customers can sign into the demo
-bank and save an email on their account page. UPI OTP codes are sent to that email when the Python OTP service
-is configured. Mobile numbers remain available for demo transfers and bill flows.
+bank and save an email on their account page. UPI OTP codes are emailed to that address through Brevo. Mobile numbers remain available for demo transfers and bill flows.
 
 Live notifications and chat use MongoDB change streams, so MongoDB must run as a replica set (Atlas
 does this by default). The client reconnects automatically if the event stream drops.
@@ -138,7 +166,7 @@ PaySphere from a supported browser. Theme and language preferences are available
 1. Register two customers on the bank page, each with a made-up mobile number, and open accounts.
 2. Log in as `employee1` and request a deposit.
 3. Log in as `manager1` and approve it.
-4. Open the UPI app, log in with a customer's mobile number and link the account
+4. Open the UPI app, log in with a customer's email (the OTP arrives by email) and link the account
    using the last 6 digits of the card and its expiry. Do this for both customers.
 5. Send money from the funded user to the other one.
 
@@ -147,6 +175,8 @@ PaySphere from a supported browser. Theme and language preferences are available
 Add `DEMO_PASSWORD` (8+ characters) and `DEMO_PIN` (6 digits) to `server/.env`, then run `npm run demo`
 in `server`. It creates four made-up customers (mobiles 9000000101 to 9000000104) with money, UPI IDs and history,
 plus demo merchants: Chai Point (9000000201), Mitra Grocers (9000000202) and Metro Recharge (9000000203).
+Their emails look like `demo9000000101@example.test`, which cannot receive mail. To sign in as them, set
+`OTP_DEV_CONSOLE=true` in `server/.env` (and leave the Brevo settings empty) so the code is printed in the server window.
 
 ## API
 
@@ -183,12 +213,6 @@ Never open MongoDB (27017) or Redis (6379). Use `sudo certbot --nginx` for a fre
 Build the client with `npm run build` and serve `client/dist` from nginx.
 On Windows, use `netsh advfirewall` rules instead of UFW.
 
-## Python OTP service (optional)
-
-`otp-service/` holds a small Python API that emails and checks login OTPs. See `otp-service/README.md` to run it
-on your PC or on Kaggle, then set `OTP_SERVICE_URL` and `OTP_SERVICE_KEY` in `server/.env` and `VITE_OTP_SERVICE=true`
-in `client/.env`. The Kaggle setup is temporary and gives a new address each run.
-
 ## Security notes
 
 Included: security headers, no-store caching of API replies, hashed passwords, PINs and CVVs; limits on login, OTP, card and PIN attempts;
@@ -199,5 +223,4 @@ Not suitable for real users:
 - Fixed deposits, rates and interest are examples only; no real bank product is offered.
 - The setup above runs development servers, not a production deployment.
 
-Never commit `.env` or anything in `server/secrets/`. If a secret is ever shared, replace it.
-"# Payspherre" 
+Never commit `.env` files. If a secret is ever shared, replace it.

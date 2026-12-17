@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { originCheck } from '../src/security.js';
+import { originCheck } from '../src/middleware/security.js';
 
 const run = (method, origin, allowed) => {
   process.env.ALLOWED_ORIGIN = allowed;

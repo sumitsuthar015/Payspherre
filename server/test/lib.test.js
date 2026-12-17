@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { newCard, newAccountNumber, luhnCheckDigit, isValidPaise, makeUpiId, cardMatches, isPin } from '../src/lib.js';
+import { newCard, newAccountNumber, luhnCheckDigit, isValidPaise, makeUpiId, cardMatches, isPin } from '../src/utils/lib.js';
 
 test('luhn check digit matches known value', () => {
   assert.equal(luhnCheckDigit('7992739871'), '3');

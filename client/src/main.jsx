@@ -1,9 +1,9 @@
 import { createRoot } from 'react-dom/client';
-import Bank from './Bank.jsx';
-import Admin from './Admin.jsx';
-import Upi from './Upi.jsx';
-import './style.css';
-import { SettingsProvider } from './settings.jsx';
+import Bank from './pages/Bank.jsx';
+import Admin from './pages/Admin.jsx';
+import Upi from './pages/Upi.jsx';
+import './styles/style.css';
+import { SettingsProvider } from './lib/settings.jsx';
 
 const path = window.location.pathname;
 const Page = path.startsWith('/admin') ? Admin : path.startsWith('/upi') ? Upi : Bank;

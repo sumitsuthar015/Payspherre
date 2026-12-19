@@ -18,6 +18,8 @@ import Icon from '../components/Icon.jsx';
 import Sheet from '../components/Sheet.jsx';
 import Money from '../screens/Money.jsx';
 import { useSettings } from '../lib/settings.jsx';
+import { Sidebar, Logo, Orb } from '../components/Shell.jsx';
+import { Ambient } from '../components/Mascots.jsx';
 import Assistant from '../screens/Assistant.jsx';
 import MyQr from '../screens/MyQr.jsx';
 import { useRipple } from '../lib/useRipple.js';
@@ -56,6 +58,8 @@ export default function Upi() {
 
   useAutoLock(Boolean(token && lockToken), lock);
 
+  const [activePage, setActivePage] = useState('Overview');
+  const navRef = useRef(null);
   let page;
   if (!token && lockToken && !forgot) {
     page = <LockScreen lockToken={lockToken} onUnlock={setToken} onForgot={() => setForgot(true)} onSignOut={signOut} />;
@@ -64,16 +68,21 @@ export default function Upi() {
   } else if (offerPin) {
     page = <SetAppPin token={token} logout={expired} onDone={pinSet} onLater={() => setOfferPin(false)} />;
   } else {
-    page = <App token={token} logout={expired} signOut={signOut} lockApp={lock} pinOn={Boolean(lockToken)} onPinSet={pinSet} onPinRemoved={pinRemoved} />;
+    page = <App token={token} logout={expired} signOut={signOut} lockApp={lock} pinOn={Boolean(lockToken)} onPinSet={pinSet} onPinRemoved={pinRemoved} navRef={navRef} onPage={setActivePage} />;
   }
-  return <div className="phone">{page}</div>;
+  const inApp = token && !offerPin;
+  return <div className={inApp ? 'shell' : 'shell bare'}>{inApp && <Sidebar active={activePage} onNav={(name) => navRef.current?.(name)} onSignOut={signOut} />}<div className="phone"><Ambient />{page}</div></div>;
+}
+
+function PageHead({ title, sub }) {
+  return <div className="page-head"><h1>{title}</h1><p className="sub">{sub}</p></div>;
 }
 
 function Brand({ initials, notifications = [], onNotifications, onProfile }) {
   const [open, setOpen] = useState(false);
   return (
     <div className="top">
-      <b className="brand"><i>◎</i>PaySphere</b>
+      <b className="brand"><Logo /></b>
       {initials && (
         <span className="top-right">
           <button className="round bell-button" aria-label="Notifications" onClick={() => { setOpen(true); onNotifications?.(); }}><Icon name="bell" />{notifications.some((n) => !n.read) && <i />}</button>
@@ -137,7 +146,7 @@ function Login({ onLogin, forgot, onBack }) {
   );
 }
 
-function App({ token, logout, signOut, lockApp, pinOn, onPinSet, onPinRemoved }) {
+function App({ token, logout, signOut, lockApp, pinOn, onPinSet, onPinRemoved, navRef, onPage }) {
   const { deviceAlerts } = useSettings();
   const deviceAlertsRef = useRef(deviceAlerts);
   const [me, setMe] = useState(null);
@@ -222,11 +231,30 @@ function App({ token, logout, signOut, lockApp, pinOn, onPinSet, onPinRemoved })
     return () => { stopped = true; controller?.abort(); };
   }, [token, logout, load]);
 
-  const openProfile = () => {
-    setTab('profile'); setMoney(null); setTransfer(null); setChatWith(null); setBill(null);
+  const [section, setSection] = useState(null); // which part of Profile the sidebar asked for
+  const resetViews = () => {
+    setMoney(null); setTransfer(null); setChatWith(null); setBill(null);
     setBillsOpen(false); setSending(false); setScanning(false); setPaying(false); setPerson(null); setLinking(false);
+  };
+  const openProfile = () => { setSection('settings'); setTab('profile'); resetViews(); run(load); };
+  // Sidebar / dock navigation by page name
+  navRef.current = (name) => {
+    resetViews(); setSection(null); window.scrollTo(0, 0);
+    if (name === 'Overview') setTab('home');
+    else if (name === 'Send Money') setSending(true);
+    else if (name === 'Bills & Recharges') setBillsOpen(true);
+    else if (name === 'Activity') setTab('history');
+    else if (name === 'Rewards') setTab('rewards');
+    else if (name === 'Bank Accounts') { setSection('accounts'); setTab('profile'); }
+    else if (name === 'Settings') { setSection('settings'); setTab('profile'); }
+    else if (name === 'Help & Support') setHelperOpen(true);
     run(load);
   };
+  const pageName = money || transfer || chatWith || bill || paying || scanning ? null
+    : sending ? 'Send Money' : billsOpen ? 'Bills & Recharges'
+    : tab === 'history' ? 'Activity' : tab === 'rewards' ? 'Rewards'
+    : tab === 'profile' ? (section === 'accounts' ? 'Bank Accounts' : 'Settings') : 'Overview';
+  useEffect(() => { if (pageName) onPage(pageName); });
 
   if (!me) return <><Brand /><div className="body">{error ? <p className="error">{error}</p> : <div className="skeleton" aria-label="Loading"><i /><i /><i /></div>}<button className="ghost" onClick={signOut}>Log out</button></div></>;
 
@@ -269,7 +297,7 @@ function App({ token, logout, signOut, lockApp, pinOn, onPinSet, onPinRemoved })
     return <Pay token={token} accounts={linked} logout={logout} scanned={scanned}
       close={() => { setScanned(null); setPaying(false); run(load); }} />;
   }
-  const go = (t) => { setTab(t); run(load); };
+  const go = (t) => { setSection(null); setTab(t); run(load); };
   const makePrimary = (accountId) => run(async () => {
     await api('/upi/primary', { token, body: { accountId } });
     await load();
@@ -280,17 +308,19 @@ function App({ token, logout, signOut, lockApp, pinOn, onPinSet, onPinRemoved })
       <Brand initials={initials} notifications={notifications} onNotifications={readNotifications} onProfile={openProfile} />
       <div className="body">
         {tab === 'home' && (
-          <Home upiId={me.upiId} account={linked[0]} history={history} people={people.slice(0, 4)} merchants={merchants} onTransfer={setTransfer}
+          <Home name={me.name} onRewards={() => go('rewards')} onMyQr={() => setQrOpen(true)} upiId={me.upiId} account={linked[0]} history={history} people={people.slice(0, 4)} merchants={merchants} onTransfer={setTransfer}
             onBalance={() => setBalanceFor(linked[0])} onScan={() => setScanning(true)}
             onSend={() => setSending(true)} onBill={openBill}
             onAllBills={() => setBillsOpen(true)} onAllPeople={() => setSending(true)} onHistory={() => go('history')}
             onPerson={setPerson} onMoney={setMoney} onMerchantPay={payPerson} />
         )}
-        {tab === 'history' && <History rows={history} />}
+        {tab === 'history' && <><PageHead title="Activity" sub="Find payments, recharges, and money you’ve received." /><History rows={history} /></>}
+        {tab === 'rewards' && <PageHead title="Rewards" sub="Explore offers and keep track of the ones you save." />}
         {tab === 'rewards' && <Rewards token={token} account={linked[0]} logout={logout} onBill={openBill} />}
+        {tab === 'profile' && <PageHead title={section === 'accounts' ? 'Bank Accounts' : 'Your profile'} sub={section === 'accounts' ? 'Manage the accounts used for your payments.' : 'Make PaySphere work the way you like.'} />}
         {tab === 'profile' && (
           <Profile me={me} accounts={linked} onAdd={() => setLinking(true)} onBalance={setBalanceFor}
-            onPrimary={makePrimary} onStatement={setStatementFor} logout={logout} token={token} signOut={signOut} lockApp={lockApp} pinOn={pinOn} onPinSet={onPinSet} onPinRemoved={onPinRemoved} />
+            onPrimary={makePrimary} onStatement={setStatementFor} logout={logout} token={token} signOut={signOut} lockApp={lockApp} pinOn={pinOn} onPinSet={onPinSet} onPinRemoved={onPinRemoved} section={section} />
         )}
         {error && <p className="error">{error}</p>}
       </div>
@@ -311,11 +341,10 @@ function App({ token, logout, signOut, lockApp, pinOn, onPinSet, onPinRemoved })
       }} />}
       {qrOpen && <Sheet title="My QR code" close={() => setQrOpen(false)}><MyQr upiId={me.upiId} name={me.name} /></Sheet>}
       <nav className="dock">
-        {[['home', 'home', 'Home'], ['history', 'history', 'History']].map(([t, icon, label]) => (
+        {[['home', 'home', 'Home'], ['history', 'activity', 'Activity']].map(([t, icon, label]) => (
           <button key={t} className={tab === t ? 'on' : ''} onClick={() => go(t)}><Icon name={icon} />{label}</button>
         ))}
-        <span className="dock-gap" aria-hidden="true" />
-        <button className="dock-scan" aria-label="Scan any QR" onClick={() => setScanning(true)}><Icon name="scan" /></button>
+        <button className="dock-scan" aria-label="Scan any QR" onClick={() => setScanning(true)}><Icon name="scan" /><span>Scan</span></button>
         {[['rewards', 'gift', 'Rewards'], ['profile', 'user', 'Profile']].map(([t, icon, label]) => (
           <button key={t} className={tab === t ? 'on' : ''} onClick={() => go(t)}><Icon name={icon} />{label}</button>
         ))}

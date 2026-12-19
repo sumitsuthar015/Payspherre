@@ -274,18 +274,6 @@ ul.statement li { flex-wrap: nowrap; }
 .transaction-row.clickable { cursor: pointer; }
 .transaction-row.clickable:hover { background: #f8fbfa; }
 .transaction-row.clickable > svg { width: 16px; height: 16px; color: #5d6f6c; }
-.transaction-row > span { overflow: hidden; }
-.transaction-row > span b, .transaction-row > span small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.transaction-row > b { max-width: 88px; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
-html body .phone ul.card li.transaction-row { gap: 10px; min-height: 66px; }
-html body .phone ul.card li.transaction-row > button.transaction-open {
-  display: grid; width: 32px; height: 32px; flex: 0 0 32px; place-items: center;
-  padding: 0; margin: 0 0 0 2px; border: 1px solid var(--line); border-radius: 50%;
-  background: var(--glass); color: var(--muted); box-shadow: none;
-}
-html body .phone ul.card li.transaction-row > button.transaction-open svg { width: 17px; height: 17px; }
-html body .phone ul.card li.transaction-row > button.transaction-open:hover { background: var(--accent); border-color: var(--accent); color: #fff; filter: none; transform: translateX(2px); }
-html body .phone ul.card li.transaction-row > button.transaction-open:focus-visible { outline: 3px solid color-mix(in srgb, var(--accent) 35%, transparent); outline-offset: 2px; }
 .spending-summary { margin: 0; gap: 12px; }
 .spending-summary .row > span { display: flex; flex-direction: column; gap: 2px; }
 .spending-summary .row small { color: #5d6f6c; font-size: .75rem; }
@@ -368,7 +356,7 @@ button.tile:hover, .money-action:hover, .list > button:hover { transform: transl
 nav button { transition: color .18s ease, transform .18s ease; }
 nav button.on { transform: translateY(-2px); }
 .avatar, .bubble { transition: transform .25s ease; }
-.top-right .avatar:hover, .bubble:hover { transform: scale(1.04); }
+.top-right .avatar:hover, .bubble:hover { transform: rotate(-5deg) scale(1.06); }
 .bell-button > i { animation: bell-pulse 2.4s ease-in-out infinite; }
 html[data-theme="dark"] body:has(.phone) {
   background:
@@ -489,125 +477,6 @@ html[data-theme="dark"] button.reward:not(.opened):not(:disabled) { background: 
 @keyframes wiggle { 0%, 88%, 100% { rotate: 0deg; } 92% { rotate: -2deg; } 96% { rotate: 2deg; } }
 .sheet { z-index: 20; font-family: 'Instrument Sans', system-ui, sans-serif; }
 .sheet .card { box-shadow: 0 -14px 40px rgb(0 0 0 / .18); }
-
-/* Rewards and app settings layout polish */
-.rewards { gap: 16px; }
-.earned { position: relative; overflow: hidden; padding: 20px; border: 1px solid rgb(255 255 255 / .18); box-shadow: 0 16px 34px rgb(4 92 84 / .18); }
-.earned::after { content: '✦'; position: absolute; right: 18px; bottom: -29px; color: rgb(255 255 255 / .11); font-size: 8rem; line-height: 1; pointer-events: none; }
-.earned > small:first-child { color: rgb(255 255 255 / .76); font-size: .78rem; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
-.earned > div { justify-content: flex-start; gap: 12px; margin: 8px 0; }
-.earned b { font-size: 2.35rem; letter-spacing: -.045em; line-height: 1; }
-.earned em { background: rgb(255 255 255 / .18); border: 1px solid rgb(255 255 255 / .24); }
-.earned > small:last-child { color: rgb(255 255 255 / .76); font-size: .76rem; }
-.rewards > .heading { margin: 2px 0 -6px; }
-.rewards > .heading small { color: var(--muted, #71817e); font-size: .76rem; }
-.rewards > .muted { padding: 14px; border: 1px dashed #cbd8d5; border-radius: 14px; text-align: center; }
-.rewards .cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-.rewards button.reward { display: flex; min-width: 0; min-height: 142px; flex-direction: column; align-items: flex-start; justify-content: flex-start; gap: 9px; margin: 0; padding: 14px; border: 1px solid #d8e2e0; border-radius: 16px; background: #fff; color: #14201f; text-align: left; white-space: normal; box-shadow: 0 8px 20px rgb(29 73 68 / .055); }
-.rewards button.reward .bubble { width: 38px; height: 38px; flex: none; }
-.rewards button.reward b { font-size: .88rem; }
-.rewards button.reward small { color: #71817e; font-size: .72rem; line-height: 1.35; }
-.rewards button.reward.opened { background: #effaf5; border-color: #b9e5d0; }
-.rewards .list { overflow: hidden; border-radius: 16px; }
-.rewards .list > button { min-height: 72px; }
-.settings-panel { gap: 0; margin-top: 10px; padding: 0 16px; overflow: hidden; }
-.settings-intro { display: flex; align-items: center; gap: 12px; padding: 17px 0 14px; border-bottom: 1px solid #e6eceb; }
-.settings-mark { display: grid; width: 40px; height: 40px; flex: none; place-items: center; border-radius: 13px; background: #edf2ff; color: #5546c7; font-size: 1.2rem; }
-.settings-intro h3 { margin: 0; font-size: .98rem; }
-.settings-intro p { margin-top: 3px; color: #71817e; font-size: .76rem; }
-.setting-group { padding: 14px 0; gap: 11px; }
-.setting-title { gap: 4px; }
-.setting-title b, .setting-toggle b { font-weight: 650; }
-.setting-choices { gap: 8px; }
-.setting-choices .chip { min-height: 38px; padding-inline: 15px; }
-.setting-toggle { padding: 14px 0; }
-.body .settings-panel label.setting-toggle { display: flex; flex-direction: row; align-items: center; justify-content: space-between; width: 100%; gap: 16px; text-align: left; }
-.body .settings-panel label.setting-toggle > span { flex: 1; min-width: 0; text-align: left; }
-.body .settings-panel label.setting-toggle input[type="checkbox"] { appearance: none; -webkit-appearance: none; display: block; position: relative; width: 42px; height: 24px; padding: 0; margin: 0; flex: 0 0 42px; border: 1px solid #b8c5c2; border-radius: 999px; background: #e6eceb; cursor: pointer; transition: background .18s ease, border-color .18s ease; }
-.body .settings-panel label.setting-toggle input[type="checkbox"]::after { content: ''; position: absolute; top: 2px; left: 2px; width: 18px; height: 18px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgb(0 0 0 / .2); transition: transform .18s ease; }
-.body .settings-panel label.setting-toggle input[type="checkbox"]:checked { background: #08786e; border-color: #08786e; }
-.body .settings-panel label.setting-toggle input[type="checkbox"]:checked::after { transform: translateX(18px); }
-.body .settings-panel label.setting-toggle input[type="checkbox"]:focus-visible { outline: 3px solid rgb(8 120 110 / .25); outline-offset: 2px; }
-html[data-theme="dark"] .settings-intro, html[data-theme="dark"] .setting-group, html[data-theme="dark"] .setting-toggle { border-color: #344541; }
-html[data-theme="dark"] .settings-mark { background: #292746; color: #c3baff; }
-html[data-theme="dark"] .settings-intro p { color: #a5b7b2; }
-html[data-theme="dark"] .body .settings-panel label.setting-toggle input[type="checkbox"] { background: #344541; border-color: #50615c; }
-html[data-theme="dark"] .body .settings-panel label.setting-toggle input[type="checkbox"]:checked { background: #08786e; border-color: #08786e; }
-html body .phone .rewards button.reward { background: var(--glass, #fff); color: var(--text, #14201f); border-color: var(--line, #d8e2e0); }
-html body .phone .rewards button.reward.opened { background: rgb(61 220 151 / .12); border-color: rgb(61 220 151 / .32); }
-html body .phone .rewards button.reward small { color: var(--muted, #71817e); }
-@media (max-width: 360px) {
-  .earned { padding: 17px 14px; }
-  .earned b { font-size: 2rem; }
-  .rewards .cards { gap: 8px; }
-  .rewards button.reward { min-height: 132px; padding: 11px; }
-}
-
-/* Rewards: use the app's violet, blue and mint palette consistently */
-html body .phone .rewards .earned {
-  background: linear-gradient(125deg, #5538d7 0%, #7657ed 54%, #318acb 100%);
-  background-size: 180% 180%;
-  animation: rewards-glow 9s ease-in-out infinite alternate;
-  box-shadow: 0 16px 34px rgb(83 57 215 / .24);
-}
-html body .phone .rewards .earned em { color: #fff; }
-html body .phone .rewards .earned::after { color: rgb(255 255 255 / .14); }
-html body .phone .rewards button.reward {
-  position: relative;
-  overflow: hidden;
-  border-color: color-mix(in srgb, var(--accent) 18%, var(--line));
-  box-shadow: 0 8px 22px rgb(57 43 120 / .09);
-  animation: reward-enter .42s both;
-  transition: transform .2s ease, border-color .2s ease, box-shadow .2s ease;
-}
-html body .phone .rewards button.reward:nth-child(2n) { animation-delay: 70ms; }
-html body .phone .rewards button.reward:not(.opened):not(:disabled) {
-  background: linear-gradient(145deg, color-mix(in srgb, var(--accent) 9%, var(--glass-solid)), color-mix(in srgb, var(--accent-2) 10%, var(--glass-solid)));
-}
-html body .phone .rewards button.reward:not(.opened):not(:disabled)::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  background: linear-gradient(110deg, transparent 25%, rgb(255 255 255 / .28) 48%, transparent 70%);
-  transform: translateX(-120%);
-  animation: reward-shimmer 5s ease-in-out infinite;
-}
-html body .phone .rewards button.reward:hover:not(:disabled) {
-  transform: translateY(-4px);
-  border-color: var(--accent);
-  box-shadow: 0 14px 28px rgb(83 57 215 / .18);
-}
-html body .phone .rewards button.reward.opened { background: color-mix(in srgb, var(--good) 12%, var(--glass-solid)); }
-html body .phone .rewards button.reward .bubble.red { background: linear-gradient(135deg, #ff839d, #e94b78); color: #fff; }
-html body .phone .rewards button.reward .bubble.dark { background: linear-gradient(135deg, var(--accent), #4e91f5); color: #fff; }
-html body .phone .rewards .list strong { color: var(--accent); }
-html body .phone .rewards .list > button:hover { background: color-mix(in srgb, var(--accent) 7%, transparent); }
-@keyframes rewards-glow { from { background-position: 0% 50%; } to { background-position: 100% 50%; } }
-@keyframes reward-enter { from { opacity: 0; transform: translateY(10px) scale(.98); } to { opacity: 1; transform: translateY(0) scale(1); } }
-@keyframes reward-shimmer { 0%, 65% { transform: translateX(-120%); } 100% { transform: translateX(120%); } }
-
-/* Keep pointer and keyboard feedback predictable throughout the UPI app */
-html body .phone button:not(:disabled):not(.dock button):not(.dock-scan):not(.scan):not(.transaction-open):hover {
-  filter: none;
-  transform: translateY(-1px);
-}
-html body .phone button:focus-visible, html body .sheet button:focus-visible {
-  outline: 3px solid color-mix(in srgb, var(--accent) 38%, transparent);
-  outline-offset: 2px;
-}
-html body .phone .transaction-row.clickable:hover { background: color-mix(in srgb, var(--accent) 5%, transparent); }
-html body .phone .body > .row,
-html body .phone .body > section,
-html body .phone .body > input,
-html body .phone .body > .stats,
-html body .phone .body > .spending-summary {
-  animation: card-enter .38s var(--ease) both;
-}
-html body .phone .body > :nth-child(2) { animation-delay: 45ms; }
-html body .phone .body > :nth-child(3) { animation-delay: 85ms; }
-html body .phone .body > :nth-child(4) { animation-delay: 125ms; }
-html body .phone .body > :nth-child(n+5) { animation-delay: 165ms; }
 
 /* App lock PIN */
 .lock-screen { text-align: center; display: grid; gap: 14px; align-content: start; padding-top: 28px; }

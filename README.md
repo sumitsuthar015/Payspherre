@@ -239,3 +239,11 @@ Never commit `.env` files. If a secret is ever shared, replace it.
 - `client/src/styles/aurora.css` is the whole look: cream, mint green and black (palette from the chosen design) with animations and button ripples. Light is the default; Dark and System are in Profile → App settings.
 - The bottom dock has the glowing **Scan** button in the middle (opens the QR scanner).
 - **Ask AI** button (bottom right) opens the helper chat. It is a built-in, keyword-based helper in `client/src/lib/assistant.js` (free, offline, nothing is sent anywhere). It explains payments/safety, summarises spending and recent transactions from the user's own history, and can open screens (scanner, bills, profile…). To teach it more answers, add rules in that file.
+
+## Figma design (current UI)
+The `/upi` app uses the Figma Make design: sage canvas, pine and mint colours, Manrope + DM Sans fonts, orbit hero card. On desktop (≥1024px) there is a left sidebar (Overview, Send Money, Bills & Recharges, Activity, Rewards, Bank Accounts, Settings, Help & Support); on phones the bottom dock with the centre Scan button is used. All screens still use the real API. Styles: `client/src/styles/aurora.css` (bottom section), layout: `client/src/components/Shell.jsx`.
+
+## Animations and mascots
+- `components/Mascots.jsx`: animated SVG cat, dog, house and car (+ confetti) used on Home ("Home & car" scene, tap the house/car for bills), lock screen, helper chat and result screens.
+- `components/Result.jsx`: payment/bill/transfer result with drawn tick, rings, confetti, count-up amount and a cheering dog (cat on failure).
+- Rewards: tapping a scratch card plays a scratch + peel + count-up reveal (`Reveal` in `screens/Rewards.jsx`).

@@ -1,3 +1,4 @@
+import { ResultMark, CountUp } from '../components/Result.jsx';
 import { useEffect, useState } from 'react';
 import { api, rupees, useRun, formData } from '../lib/ui.jsx';
 import Icon from '../components/Icon.jsx';
@@ -70,7 +71,7 @@ export default function Pay({ token, accounts, logout, close, scanned }) {
     <div className="body">
       {scheduled ? (
         <div className="card center">
-          <div className="mark ok">✓</div><h2>Payment scheduled</h2>
+          <ResultMark ok /><h2>Payment scheduled</h2>
           <p className="balance">{rupees(Math.round(Number(amount) * 100))}</p>
           <p>To {payee.name}</p><p className="muted">{new Date(scheduled.runAt).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })}</p>
           <p className="notice">The demo payment will be attempted at the scheduled time. You can cancel it in Profile.</p>
@@ -78,9 +79,9 @@ export default function Pay({ token, accounts, logout, close, scanned }) {
         </div>
       ) : done ? (
         <div className="card center">
-          <div className={done.status === 'success' ? 'mark ok' : 'mark bad'}>{done.status === 'success' ? '✓' : '✕'}</div>
+          <ResultMark ok={done.status === 'success'} />
           <h2>Payment {done.status === 'success' ? 'successful' : 'failed'}</h2>
-          <p className="balance">{rupees(done.amountPaise)}</p>
+          <CountUp paise={done.amountPaise} />
           <p>To {done.payeeName}</p>
           {done.reason && <p className="error">{done.reason}</p>}
           <button onClick={close}>Done</button>

@@ -10,11 +10,11 @@ import ScheduledPayments from './ScheduledPayments.jsx';
 import { AppSettings } from '../lib/settings.jsx';
 import AppLockPanel from './AppLockPanel.jsx';
 
-export default function Profile({ me, accounts, onAdd, onBalance, onPrimary, onStatement, logout, token, signOut, lockApp, pinOn, onPinSet, onPinRemoved }) {
+export default function Profile({ me, accounts, onAdd, onBalance, onPrimary, onStatement, logout, token, signOut, lockApp, pinOn, onPinSet, onPinRemoved, section }) {
   const [open, setOpen] = useState(null); // which panel is showing
   const [account, setAccount] = useState(null);
   const [activeMandates, setActiveMandates] = useState(0);
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(section === 'settings');
   const updateMandateCount = useCallback((count) => setActiveMandates(count), []);
   const close = () => { setOpen(null); setAccount(null); };
   useEffect(() => {
@@ -42,7 +42,7 @@ export default function Profile({ me, accounts, onAdd, onBalance, onPrimary, onS
         <button className="qr-button" aria-label="My QR code" onClick={() => setOpen('qr')}><Icon name="qr" /></button>
       </div>
 
-      <div className="heading"><h2>Bank accounts</h2><button onClick={onAdd}>+ Add bank</button></div>
+      {section !== 'settings' && <><div className="heading"><h2>Bank accounts</h2><button onClick={onAdd}>+ Add bank</button></div>
       <div className="list">
         {accounts.map((a, i) => (
           <button key={a.id} onClick={() => setAccount(a)}>
@@ -53,6 +53,8 @@ export default function Profile({ me, accounts, onAdd, onBalance, onPrimary, onS
         ))}
       </div>
 
+      </>}
+      {section !== 'accounts' && <>
       <div className="heading"><h2>UPI &amp; security</h2></div>
       <div className="list menu">
         <button aria-expanded={settingsOpen} onClick={() => setSettingsOpen((open) => !open)}><Icon name="sliders" /><span>App settings</span><Icon name="next" /></button>
@@ -61,6 +63,7 @@ export default function Profile({ me, accounts, onAdd, onBalance, onPrimary, onS
         ))}
       </div>
       {settingsOpen && <><AppSettings /><div className="list menu"><button onClick={() => setOpen('applock')}><Icon name="lock" /><span>App lock PIN • {pinOn ? 'On' : 'Off'}</span><Icon name="next" /></button></div></>}
+      </>}
       {open === 'applock' && <AppLockPanel token={token} pinSet={pinOn} logout={logout} close={close} onPinSet={onPinSet} onPinRemoved={onPinRemoved} onLockNow={lockApp} />}
 
       {account && (

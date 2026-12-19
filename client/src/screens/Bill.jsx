@@ -1,3 +1,4 @@
+import { ResultMark, CountUp } from '../components/Result.jsx';
 import { useEffect, useState } from 'react';
 import { api, rupees, useRun, formData } from '../lib/ui.jsx';
 import Icon from '../components/Icon.jsx';
@@ -53,9 +54,9 @@ export default function Bill({ token, type, preset, accounts, logout, close }) {
       <div className="body">
         {done ? (
           <div className="card center">
-            <div className={done.status === 'success' ? 'mark ok' : 'mark bad'}>{done.status === 'success' ? '✓' : '✕'}</div>
+            <ResultMark ok={done.status === 'success'} />
             <h2>Payment {done.status === 'success' ? 'successful' : 'failed'}</h2>
-            <p className="balance">{rupees(done.amountPaise)}</p>
+            <CountUp paise={done.amountPaise} />
             <p>{done.payeeName}</p>
             <p className="muted">{order.reference} · Ref {done.id}</p>
             {done.reason && <p className="error">{done.reason}</p>}

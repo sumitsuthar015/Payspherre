@@ -42,7 +42,7 @@ function translatePage(language) {
   }
 }
 export function SettingsProvider({ children }) {
-  const [theme, setTheme] = useState(() => localStorage.getItem('paysphere-theme') || 'light');
+  const [theme, setTheme] = useState(() => localStorage.getItem('paysphere-theme-v2') || 'light');
   const [language, setLanguage] = useState(() => localStorage.getItem('paysphere-language') || 'en');
   const [reduceMotion, setReduceMotion] = useState(() => localStorage.getItem('paysphere-reduce-motion') === 'true');
   const [deviceAlerts, setDeviceAlerts] = useState(() => localStorage.getItem('paysphere-device-alerts') === 'true');
@@ -52,7 +52,7 @@ export function SettingsProvider({ children }) {
     const apply = () => { document.documentElement.dataset.theme = theme === 'system' ? (media.matches ? 'dark' : 'light') : theme; };
     apply();
     if (theme === 'system') media.addEventListener('change', apply);
-    localStorage.setItem('paysphere-theme', theme);
+    localStorage.setItem('paysphere-theme-v2', theme);
     return () => media.removeEventListener('change', apply);
   }, [theme]);
   useEffect(() => { document.documentElement.dataset.reduceMotion = String(reduceMotion); localStorage.setItem('paysphere-reduce-motion', String(reduceMotion)); }, [reduceMotion]);
@@ -107,20 +107,16 @@ export function AppSettings() {
     } catch { setMessage('Alerts need browser permission.'); }
   };
   return <div className="settings-panel">
-    <div className="settings-intro">
-      <span className="settings-mark"><span aria-hidden="true">⚙</span></span>
-      <div><h3>App settings</h3><p>Make PaySphere feel right for you.</p></div>
-    </div>
     <section className="setting-group">
-      <div className="setting-title"><b>Appearance</b><small>Choose how the app looks</small></div>
-      <div className="setting-choices" role="group" aria-label="Appearance">{[['light', 'Light'], ['dark', 'Dark'], ['system', 'System']].map(([value, label]) =>
-        <button type="button" key={value} aria-pressed={theme === value} className={theme === value ? 'chip on' : 'chip'} onClick={() => setTheme(value)}>{label}</button>)}</div>
+      <div className="setting-title"><b>Appearance</b><small>Theme</small></div>
+      <div className="setting-choices">{[['light', 'Light'], ['dark', 'Dark'], ['system', 'System']].map(([value, label]) =>
+        <button type="button" key={value} className={theme === value ? 'chip on' : 'chip'} onClick={() => setTheme(value)}>{label}</button>)}</div>
       {theme === 'system' && <small className="muted">Use your device theme</small>}
     </section>
     <section className="setting-group">
       <div className="setting-title"><b>Language</b></div>
-      <div className="setting-choices" role="group" aria-label="Language">{[['en', 'English'], ['hi', 'हिन्दी']].map(([value, label]) =>
-        <button type="button" key={value} aria-pressed={language === value} className={language === value ? 'chip on' : 'chip'} onClick={() => setLanguage(value)}>{label}</button>)}</div>
+      <div className="setting-choices">{[['en', 'English'], ['hi', 'हिन्दी']].map(([value, label]) =>
+        <button type="button" key={value} className={language === value ? 'chip on' : 'chip'} onClick={() => setLanguage(value)}>{label}</button>)}</div>
     </section>
     <label className="setting-toggle"><span><b>Hide amounts in activity</b><small>Mask amounts in transaction lists</small></span><input type="checkbox" checked={hideActivityAmounts} onChange={(e) => setHideActivityAmounts(e.target.checked)} /></label>
     <label className="setting-toggle"><span><b>Reduce motion</b><small>Use simpler animations</small></span><input type="checkbox" checked={reduceMotion} onChange={(e) => setReduceMotion(e.target.checked)} /></label>

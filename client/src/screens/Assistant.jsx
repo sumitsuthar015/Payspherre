@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { answer, SUGGESTIONS } from '../lib/assistant.js';
+import { Cat } from '../components/Mascots.jsx';
 import Icon from '../components/Icon.jsx';
 
 // Chat panel with the PaySphere helper. Messages stay only in memory.
@@ -29,7 +30,7 @@ export default function Assistant({ me, history, people, go, close }) {
   return createPortal(
     <div className="ai-panel" role="dialog" aria-label="PaySphere helper">
       <div className="ai-head">
-        <span className="ai-orb"><Icon name="spark" /></span>
+        <span className="ai-orb"><Cat size={34} /></span>
         <span><b>PaySphere Helper</b><small>Quick answers · works offline</small></span>
         <button className="ai-close" aria-label="Close helper" onClick={close}>✕</button>
       </div>

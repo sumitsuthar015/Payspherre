@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { api, useRun } from '../lib/ui.jsx';
+import { Cat } from '../components/Mascots.jsx';
 import PinInput from '../components/PinInput.jsx';
 
 // Shown whenever the app opens on a phone that is already signed in and has an app PIN
@@ -29,7 +30,7 @@ export default function LockScreen({ lockToken, onUnlock, onForgot, onSignOut })
     <>
       <div className="top"><b className="brand"><i>◎</i>PaySphere</b></div>
       <div className="body lock-screen">
-        <div className="mark ok"><span aria-hidden="true">🔒</span></div>
+        <div className="lock-pet"><Cat size={92} /></div>
         <h2>Enter your app PIN</h2>
         <p className="muted">PaySphere is locked. Enter your 4-digit PIN to open it.</p>
         <form className="stack" onSubmit={(e) => { e.preventDefault(); if (pin.length === 4) unlock(pin); }}>

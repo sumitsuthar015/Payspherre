@@ -1,0 +1,31 @@
+{
+  "display": "standalone",
+  "background_color": "#102720",
+  "id": "/",
+  "name": "PaySphere Bank Staff",
+  "short_name": "PS Staff",
+  "description": "PaySphere bank back office for employees and managers",
+  "start_url": "/admin",
+  "scope": "/",
+  "theme_color": "#102720",
+  "icons": [
+    {
+      "src": "/staff-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/staff-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/staff.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

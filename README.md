@@ -255,7 +255,7 @@ One `client` folder builds two separate installable apps (PWA):
 - Local: `npm run dev` (customer, port 5173) and `npm run dev:staff` (staff, port 5174) in `client`.
 - On the server, `STAFF_HOST` / `CUSTOMER_HOST` make `/api/admin` answer only to the staff address and `/api/upi`, `/api/bank` only to the customer address. Staff routes also need a staff login (roles employee/manager).
 
-## Free deploy (Render + Netlify)
+## Free deploy (Render)
 1. **API on Render** (render.com → New → Web Service → your GitHub repo). Root directory `server`, build `npm install`, start `npm run start:prod`, add env `NODE_VERSION=22` and everything from `server/.env.example` (MONGO_URI, REDIS_URL, SESSION_SECRET, BREVO_*, TRUST_PROXY=1, OTP_DEV_CONSOLE=false). Health check path `/api/health`.
 2. MongoDB Atlas → Network Access → allow `0.0.0.0/0` (Render has no fixed IP). Brevo → Security → deactivate "Authorized IPs".
 3. **Build the two sites** on your PC: in `client` create `.env.production` with `VITE_API_URL=https://YOUR-API.onrender.com`, then `npm install` and `npm run build`.

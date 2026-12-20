@@ -259,6 +259,4 @@ One `client` folder builds two separate installable apps (PWA):
 1. **API on Render** (render.com → New → Web Service → your GitHub repo). Root directory `server`, build `npm install`, start `npm run start:prod`, add env `NODE_VERSION=22` and everything from `server/.env.example` (MONGO_URI, REDIS_URL, SESSION_SECRET, BREVO_*, TRUST_PROXY=1, OTP_DEV_CONSOLE=false). Health check path `/api/health`.
 2. MongoDB Atlas → Network Access → allow `0.0.0.0/0` (Render has no fixed IP). Brevo → Security → deactivate "Authorized IPs".
 3. **Build the two sites** on your PC: in `client` create `.env.production` with `VITE_API_URL=https://YOUR-API.onrender.com`, then `npm install` and `npm run build`.
-4. **Upload** `dist-customer` and `dist-staff` to Netlify (drag and drop at app.netlify.com/drop) or Cloudflare Pages. You get two addresses.
-5. Back in Render set `ALLOWED_ORIGIN=https://customer-site,https://staff-site`, `CUSTOMER_HOST=customer-site-without-https`, `STAFF_HOST=staff-site-without-https`, then redeploy.
-6. Open each address on a phone and choose "Add to Home screen" / "Install".
+4. Open each address on a phone and choose "Add to Home screen" / "Install".

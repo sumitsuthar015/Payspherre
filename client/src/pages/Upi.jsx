@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { api, rupees, useRun, formData } from '../lib/ui.jsx';
+import { API, api, rupees, useRun, formData } from '../lib/ui.jsx';
 import '../styles/upi.css';
 import '../styles/aurora.css';
 import Pay from '../screens/Pay.jsx';
@@ -26,6 +26,7 @@ import { useRipple } from '../lib/useRipple.js';
 import LockScreen from '../screens/LockScreen.jsx';
 import SetAppPin from '../screens/SetAppPin.jsx';
 import { useAutoLock } from '../lib/useAutoLock.js';
+import { reconcileUpiWithBank } from '../lib/session.js';
 
 // Where the login lives:
 // - no app PIN: the session token is kept for this browser tab only (sessionStorage), as before
@@ -36,7 +37,7 @@ const read = (kind, key) => { try { return storage(kind)?.getItem(key) ?? null; 
 const write = (kind, key, value) => { try { value ? storage(kind)?.setItem(key, value) : storage(kind)?.removeItem(key); } catch { /* storage blocked */ } };
 
 export default function Upi() {
-  const [token, setToken] = useState(read('session', 'upi'));
+  const [token, setToken] = useState(() => { reconcileUpiWithBank(); return read('session', 'upi'); });
   const [lockToken, setLockToken] = useState(read('local', 'upi-lock'));
   const [forgot, setForgot] = useState(false);
   const [offerPin, setOfferPin] = useState(false);
@@ -194,7 +195,7 @@ function App({ token, logout, signOut, lockApp, pinOn, onPinSet, onPinRemoved, n
       while (!stopped) {
         controller = new AbortController();
         try {
-          const response = await fetch('/api/upi/events', { headers: { Authorization: `Bearer ${token}` }, signal: controller.signal });
+          const response = await fetch(`${API}/upi/events`, { headers: { Authorization: `Bearer ${token}` }, signal: controller.signal });
           if (response.status === 401) { logout(); return; }
           if (!response.ok || !response.body) throw new Error('Live updates unavailable');
           const reader = response.body.getReader();

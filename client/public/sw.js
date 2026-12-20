@@ -1,5 +1,6 @@
-const CACHE = 'paysphere-shell-v1';
-const SHELL = ['/', '/index.html', '/manifest.webmanifest', '/paysphere.svg', '/paysphere-192.png', '/paysphere-512.png'];
+const CACHE = 'paysphere-shell-v2';
+// Only pages are cached up front; each app (customer or staff) has its own icons and manifest
+const SHELL = ['/', '/index.html'];
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(SHELL)));
   self.skipWaiting();

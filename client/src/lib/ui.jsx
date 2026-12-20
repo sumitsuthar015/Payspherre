@@ -1,7 +1,10 @@
 import { useState } from 'react';
 
+// In production the API can live on another address (set VITE_API_URL when building, e.g. https://paysphere-api.onrender.com)
+export const API = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '') + '/api';
+
 export async function api(path, { token, body } = {}) {
-  const res = await fetch('/api' + path, {
+  const res = await fetch(API + path, {
     method: body ? 'POST' : 'GET',
     headers: { 'Content-Type': 'application/json', ...(token && { Authorization: `Bearer ${token}` }) },
     body: body && JSON.stringify(body),

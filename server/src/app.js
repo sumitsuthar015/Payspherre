@@ -7,15 +7,17 @@ import { pay } from './routes/pay.js';
 import { rewards } from './routes/rewards.js';
 import { more } from './routes/more.js';
 import { realtime } from './routes/realtime.js';
-import { security } from './middleware/security.js';
+import { security, hostGate } from './middleware/security.js';
 
 export function createApp() {
   const app = express();
   security(app);
   app.use(express.json({ limit: '20kb' }));
   app.use((req, res, next) => { req.body ??= {}; next(); });
-  app.use('/api/bank', bank);
-  app.use('/api/admin', admin);
+  app.get('/api/health', (_req, res) => res.json({ ok: true }));
+  app.use('/api/bank', hostGate('CUSTOMER_HOST'), bank);
+  app.use('/api/admin', hostGate('STAFF_HOST'), admin);
+  app.use('/api/upi', hostGate('CUSTOMER_HOST'));
   app.use('/api/upi/app-pin', appLock);
   app.use('/api/upi', upi);
   app.use('/api/upi', pay);

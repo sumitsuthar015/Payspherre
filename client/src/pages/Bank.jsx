@@ -3,9 +3,12 @@ import { api, rupees, useRun, formData, Header } from '../lib/ui.jsx';
 import StatementView from '../components/StatementView.jsx';
 import FixedDeposits from '../components/FixedDeposits.jsx';
 
+import { clearUpiSession } from '../lib/session.js';
+
 export default function Bank() {
   const [token, setToken] = useState(sessionStorage.getItem('customer'));
   const save = (t) => {
+    clearUpiSession(); // login or logout here must never leave another person's UPI session behind
     t ? sessionStorage.setItem('customer', t) : sessionStorage.removeItem('customer');
     setToken(t);
   };

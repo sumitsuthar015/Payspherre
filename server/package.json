@@ -5,6 +5,7 @@
   "scripts": {
     "dev": "node --env-file=.env --watch src/index.js",
     "start": "node --env-file=.env src/index.js",
+    "start:prod": "node src/index.js",
     "seed": "node --env-file=.env src/scripts/seed.js",
     "demo": "node --env-file=.env src/scripts/demo.js",
     "test": "node --test"

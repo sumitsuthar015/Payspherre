@@ -12,6 +12,34 @@ export function originCheck(req, res, next) {
   res.status(403).json({ error: 'Origin not allowed' });
 }
 
+// Keeps the two apps apart when they live on different addresses.
+// STAFF_HOST    e.g. bank.example.com : the only address that may use /api/admin (employees and managers)
+// CUSTOMER_HOST e.g. pay.example.com  : the only address that may use /api/upi and /api/bank (customers)
+// Leave both empty in development. nginx must pass the original Host header (proxy_set_header Host $host).
+// The address is read from the Host header (nginx on one domain) or from the Origin header
+// (frontend on its own address, API somewhere else, e.g. Cloudflare Pages + Render).
+// This is an extra fence: the real protection is that staff routes need a staff login token.
+export function hostGate(envName) {
+  return (req, res, next) => {
+    const allowed = (process.env[envName] || '').split(',').map((h) => h.trim().toLowerCase()).filter(Boolean);
+    if (allowed.length === 0) return next();
+    let originHost = '';
+    try { originHost = new URL(req.get('origin') || req.get('referer') || '').host.toLowerCase(); } catch { /* no origin */ }
+    if (allowed.includes(req.hostname.toLowerCase()) || (originHost && allowed.includes(originHost))) return next();
+    res.status(404).json({ error: 'Not found' });
+  };
+}
+
+// Lets the website addresses in ALLOWED_ORIGIN call this API from the browser (needed when the site and API are on different addresses)
+export function cors(req, res, next) {
+  const origin = req.get('origin');
+  if (origin && allowedOrigins().includes(origin)) {
+    res.set({ 'Access-Control-Allow-Origin': origin, Vary: 'Origin', 'Access-Control-Allow-Headers': 'Authorization, Content-Type', 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS', 'Access-Control-Max-Age': '600' });
+  }
+  if (req.method === 'OPTIONS') return res.sendStatus(204);
+  next();
+}
+
 export function security(app) {
   app.disable('x-powered-by');
   // Set TRUST_PROXY=1 when nginx or another proxy sits in front, so client IPs are real
@@ -19,5 +47,6 @@ export function security(app) {
   app.use(helmet());
   // Payment responses must never be stored by the browser or a proxy
   app.use('/api', (req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
+  app.use('/api', cors);
   app.use('/api', originCheck);
 }

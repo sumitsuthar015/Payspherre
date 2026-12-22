@@ -1,40 +1,84 @@
 import { useState } from 'react';
 import { api, useRun } from '../lib/ui.jsx';
-import PinInput from '../components/PinInput.jsx';
-import Icon from '../components/Icon.jsx';
+import PinPad from '../components/PinPad.jsx';
 import { Logo } from '../components/Shell.jsx';
 
-// Sets the 4-digit app PIN. With "onLater" it is shown as a full page right after login.
+// Sets the 4-digit app PIN in two steps using the shared PinPad.
+// With "onLater" it renders as a full page right after login; without it, compact inside a sheet.
 export default function SetAppPin({ token, logout, onDone, onLater }) {
+  const [step, setStep] = useState(1); // 1: enter new, 2: confirm
+  const [firstPin, setFirstPin] = useState('');
   const [pin, setPin] = useState('');
-  const [again, setAgain] = useState('');
+  const [localError, setLocalError] = useState('');
+  const [busy, setBusy] = useState(false);
   const [error, run] = useRun(logout);
-  const submit = (e) => {
-    e.preventDefault();
+
+  const handleSubmit = (entered) => {
+    setLocalError('');
+    if (step === 1) {
+      setFirstPin(entered);
+      setPin('');
+      setStep(2);
+      return;
+    }
+    if (entered !== firstPin) {
+      setLocalError('The two PINs do not match. Try again.');
+      setFirstPin('');
+      setPin('');
+      setStep(1);
+      return;
+    }
     run(async () => {
-      if (pin !== again) throw new Error('The two PINs do not match');
-      onDone((await api('/upi/app-pin/set', { token, body: { pin } })).lockToken);
+      setBusy(true);
+      try {
+        onDone((await api('/upi/app-pin/set', { token, body: { pin: entered } })).lockToken);
+      } catch (e) {
+        setPin('');
+        throw e;
+      } finally {
+        setBusy(false);
+      }
     });
   };
-  const form = (
-    <form className="stack" onSubmit={submit}>
-      <PinInput label="New 4-digit PIN" value={pin} onChange={setPin} autoFocus />
-      <PinInput label="Confirm PIN" value={again} onChange={setAgain} />
-      {error && <p className="error">{error}</p>}
-      <button disabled={pin.length !== 4 || again.length !== 4}>Set app PIN</button>
-      {onLater && <button type="button" className="ghost" onClick={onLater}>Set it later</button>}
-    </form>
+
+  const pad = (
+    <PinPad
+      key={step}
+      length={4}
+      value={pin}
+      onChange={(v) => { setLocalError(''); setPin(v); }}
+      onSubmit={handleSubmit}
+      compact={!onLater}
+      meta={step === 1 ? 'Step 1 of 2' : 'Step 2 of 2'}
+      title={step === 1 ? 'Set a 4-digit app PIN' : 'Confirm your app PIN'}
+      subtitle={step === 1 ? 'Asked whenever PaySphere opens so nobody else can view your details.' : 'Enter the same 4-digit PIN again.'}
+      error={localError || error}
+      busy={busy}
+      extra={(
+        <div className="pinpad-links">
+          {step === 2 && (
+            <button type="button" className="ghost" disabled={busy} onClick={() => { setStep(1); setFirstPin(''); setPin(''); setLocalError(''); }}>
+              Start over
+            </button>
+          )}
+          {onLater && (
+            <button type="button" className="ghost" disabled={busy} onClick={onLater}>
+              Set it later
+            </button>
+          )}
+        </div>
+      )}
+    />
   );
-  if (!onLater) return form;
+
+  if (!onLater) return pad;
+
   return (
-    <>
+    <div className="pay-screen">
       <div className="top"><b className="brand"><Logo /></b></div>
-      <div className="body lock-screen">
-        <div className="mark ok"><Icon name="lock" /></div>
-        <h2>Protect your app</h2>
-        <p className="muted">Set a 4-digit PIN. It will be asked whenever the app opens, so nobody else can see your details. You can also do this later in Profile.</p>
-        {form}
+      <div className="body">
+        <div className="pinpad-screen">{pad}</div>
       </div>
-    </>
+    </div>
   );
 }

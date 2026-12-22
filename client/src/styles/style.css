@@ -577,6 +577,20 @@ html[data-reduce-motion="true"] *, html[data-reduce-motion="true"] *::before, ht
 .field { display: flex; flex-direction: column; gap: 5px; font-size: .82rem; font-weight: 600; color: var(--muted); }
 .field-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .full-btn { width: 100%; padding: 12px; margin-top: 4px; }
+.bank-upi-shortcut {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px 8px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+  color: var(--muted);
+  font-size: .84rem;
+  text-align: center;
+}
+.bank-upi-shortcut a { color: var(--primary-ink); font-weight: 700; text-decoration: none; }
+.bank-upi-shortcut a:hover { text-decoration: underline; }
 
 /* ---------- Bank Portal: Logged-in Dashboard ---------- */
 .bank-portal { min-height: 100dvh; background: var(--bg); }
@@ -669,7 +683,11 @@ main.bank-wide { max-width: 1180px; padding: 24px 20px 56px; display: flex; flex
 .quiet-link:hover:not(:disabled) { background: var(--primary-soft); }
 
 .bank-accounts-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 16px; }
-.bank-account-card { gap: 14px; }
+.bank-account-card { gap: 14px; min-width: 0; }
+.account-card-details { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.account-card-details .balance { font-size: 1.65rem; }
+.bank-account-card .actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.bank-account-card .actions button { min-width: 0; padding-inline: 10px; }
 .dc-chip-row { display: flex; align-items: center; gap: 10px; }
 .dc-wave { color: rgb(226 232 240 / .72); }
 .bc-badge {
@@ -749,12 +767,69 @@ main.bank-wide { max-width: 1180px; padding: 24px 20px 56px; display: flex; flex
 @media (min-width: 900px) {
   .bank-auth-grid { grid-template-columns: 1.05fr 1fr; }
   .bank-hero-band { grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); align-items: stretch; }
-  .bank-overview-grid { grid-template-columns: minmax(0, 1.35fr) minmax(320px, 1fr); }
+  .bank-overview-grid { grid-template-columns: minmax(0, 1fr); }
+  .bank-overview-accounts .overview-accounts-grid { grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); }
+  .bank-overview-grid > .bank-col:last-child { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); align-items: start; }
 }
 @media (max-width: 560px) {
   .field-row { grid-template-columns: 1fr; }
   .bank-auth-brand, .bank-auth-card { padding: 22px; }
+  .bank-auth-shell { padding: 12px; place-items: start center; }
+  .bank-auth-grid { border-radius: var(--radius-lg); }
+  .bank-auth-brand { gap: 16px; }
+  .bank-auth-pitch h1 { font-size: 1.5rem; }
+  .bank-topbar-inner { padding: 10px 14px; }
+  .bank-topbar-actions { width: 100%; display: grid; grid-template-columns: 1fr auto auto; }
+  .bank-topbar-actions .topbar-cta { justify-content: center; }
+  main.bank-wide { padding: 16px 14px 36px; gap: 16px; }
+  .bank-tabs { margin: 0 -2px; }
+  .bank-tabs button { padding: 10px 11px; font-size: .83rem; }
+  .bank-kpis { grid-template-columns: 1fr; }
+  .open-bank-row { gap: 9px; }
+  .open-bank-row > div { overflow-wrap: anywhere; }
+  .bank-account-card { padding: 14px; }
+  .bank-account-card .actions { grid-template-columns: 1fr; }
 }
 .tone-indigo { background: var(--tone-indigo-bg); color: var(--tone-indigo-fg); }
 .tone-teal   { background: var(--tone-teal-bg);   color: var(--tone-teal-fg); }
 .tone-sky    { background: var(--tone-sky-bg);    color: var(--tone-sky-fg); }
+
+/* Staff operations, transaction timeline, adjustments & demo simulator */
+.inline-search { display: flex; gap: 10px; align-items: center; }
+.inline-search input { flex: 1; }
+.filter-pills { display: flex; flex-wrap: wrap; gap: 8px; }
+.ops-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px;
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+  border: 1px solid var(--border-strong);
+}
+.ops-kv {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 10px;
+}
+.ops-kv div { display: flex; flex-direction: column; gap: 2px; }
+.ops-kv small { color: var(--muted); font-size: .78rem; }
+.sim-panel { border-color: color-mix(in srgb, var(--warn) 40%, var(--border)); }
+.sim-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 12px;
+}
+.sim-toggle {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px;
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  cursor: pointer;
+}
+.sim-toggle input[type="checkbox"] { width: auto; margin-top: 3px; }
+.sim-toggle span { display: flex; flex-direction: column; gap: 2px; }
+.sim-toggle small { font-size: .78rem; }

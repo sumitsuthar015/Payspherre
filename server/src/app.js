@@ -1,9 +1,12 @@
 import express from 'express';
 import { bank } from './routes/bank.js';
 import { admin } from './routes/admin.js';
+import { adminOps } from './routes/adminOps.js';
 import { upi } from './routes/upi.js';
 import { appLock } from './routes/appLock.js';
 import { pay } from './routes/pay.js';
+import { qr } from './routes/qr.js';
+import { safety } from './routes/safety.js';
 import { rewards } from './routes/rewards.js';
 import { more } from './routes/more.js';
 import { realtime } from './routes/realtime.js';
@@ -18,10 +21,12 @@ export function createApp() {
   app.get('/api/health', (_req, res) => res.json({ ok: true }));
   if (process.env.REDIS_URL) app.use('/api', apiLimit);
   app.use('/api/bank', hostGate('CUSTOMER_HOST'), bank);
-  app.use('/api/admin', hostGate('STAFF_HOST'), admin);
+  app.use('/api/admin', hostGate('STAFF_HOST'), admin, adminOps);
   app.use('/api/upi', hostGate('CUSTOMER_HOST'));
   app.use('/api/upi/app-pin', appLock);
   app.use('/api/upi', upi);
+  app.use('/api/upi', qr);
+  app.use('/api/upi', safety);
   app.use('/api/upi', pay);
   app.use('/api/upi', rewards);
   app.use('/api/upi', more);

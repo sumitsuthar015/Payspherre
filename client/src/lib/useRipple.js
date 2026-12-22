@@ -4,7 +4,7 @@ import { useEffect } from 'react';
 export function useRipple() {
   useEffect(() => {
     const onDown = (e) => {
-      const el = e.target.closest?.('button:not(:disabled):not(.bell-button):not(.qr-button), .app-link');
+      const el = e.target.closest?.('button:not(:disabled):not(.bell-button):not(.qr-button):not(.pin-key):not(.pinpad-eye), .app-link');
       if (!el || el.closest('nav') || el.closest('.ai-input')) return;
       const rect = el.getBoundingClientRect();
       const size = Math.max(rect.width, rect.height) * 1.6;

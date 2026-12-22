@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, rupees, useRun, formData } from '../lib/ui.jsx';
 import { Logo } from '../components/Shell.jsx';
 import StatementView from '../components/StatementView.jsx';
+import { TransactionsTab, DisputesTab, AdjustmentsTab, ReconcileSimTab } from '../components/StaffOps.jsx';
 
 export default function Admin() {
   const [user, setUser] = useState(() => JSON.parse(sessionStorage.getItem('staff')));
@@ -35,7 +36,7 @@ function Login({ onLogin }) {
   );
 }
 
-function Dashboard({ token, role, logout }) {
+function Dashboard({ id: staffId, token, role, logout }) {
   const [accounts, setAccounts] = useState([]);
   const [deposits, setDeposits] = useState([]);
   const [customers, setCustomers] = useState([]);
@@ -148,6 +149,10 @@ function Dashboard({ token, role, logout }) {
         </div>
         <div className="bank-tabs" role="tablist" aria-label="Staff sections">
           <button type="button" role="tab" aria-selected={tab === 'requests'} className={tab === 'requests' ? 'on' : ''} onClick={() => openAdminTab('requests')}>Deposit requests</button>
+          <button type="button" role="tab" aria-selected={tab === 'transactions'} className={tab === 'transactions' ? 'on' : ''} onClick={() => openAdminTab('transactions')}>Transactions</button>
+          <button type="button" role="tab" aria-selected={tab === 'disputes'} className={tab === 'disputes' ? 'on' : ''} onClick={() => openAdminTab('disputes')}>Disputes &amp; flags</button>
+          <button type="button" role="tab" aria-selected={tab === 'adjustments'} className={tab === 'adjustments' ? 'on' : ''} onClick={() => openAdminTab('adjustments')}>Adjustments</button>
+          <button type="button" role="tab" aria-selected={tab === 'reconcile'} className={tab === 'reconcile' ? 'on' : ''} onClick={() => openAdminTab('reconcile')}>Reconcile &amp; Sim</button>
           <button type="button" role="tab" aria-selected={tab === 'accounts'} className={tab === 'accounts' ? 'on' : ''} onClick={() => openAdminTab('accounts')}>Accounts</button>
           <button type="button" role="tab" aria-selected={tab === 'customers'} className={tab === 'customers' ? 'on' : ''} onClick={() => openAdminTab('customers')}>Customers</button>
           <button type="button" role="tab" aria-selected={tab === 'reports'} className={tab === 'reports' ? 'on' : ''} onClick={() => openAdminTab('reports')}>Daily reports</button>
@@ -157,6 +162,11 @@ function Dashboard({ token, role, logout }) {
           </>}
         </div>
         {error && <p className="error">{error}</p>}
+
+      {tab === 'transactions' && <TransactionsTab token={token} logout={logout} />}
+      {tab === 'disputes' && <DisputesTab token={token} role={role} logout={logout} />}
+      {tab === 'adjustments' && <AdjustmentsTab token={token} role={role} staffId={staffId} accounts={accounts} logout={logout} onRefreshAccounts={() => run(load)} />}
+      {tab === 'reconcile' && <ReconcileSimTab token={token} role={role} logout={logout} />}
 
       {tab === 'requests' && (
         <>

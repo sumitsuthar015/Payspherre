@@ -11,22 +11,23 @@ if (!DEMO_PASSWORD || DEMO_PASSWORD.length < 8) throw new Error('Set DEMO_PASSWO
 if (!isPin(DEMO_PIN)) throw new Error('Set DEMO_PIN (6 digits) in .env');
 
 const PEOPLE = [
-  ['Aarav Mehta', '9000000101', 'SAHY', 25000],
-  ['Priya Sharma', '9000000102', 'KONK', 18500],
-  ['Neha Verma', '9000000103', 'NILA', 32000],
-  ['Kabir Khan', '9000000104', 'SAHY', 12750],
+  ['Aarav Mehta', '9000000101', 'SAHY', 25000, 'SAVINGS'],
+  ['Priya Sharma', '9000000102', 'KONK', 18500, 'SAVINGS'],
+  ['Neha Verma', '9000000103', 'NILA', 32000, 'SAVINGS'],
+  // Kabir is a PERSON with a CURRENT account to prove accountType is separate from person/merchant
+  ['Kabir Khan', '9000000104', 'SAHY', 12750, 'CURRENT'],
 ];
 const MERCHANTS = [
-  ['Chai Point', '9000000201', 'SAHY', 'Cafe', 'Tea, coffee and quick bites'],
-  ['Mitra Grocers', '9000000202', 'KONK', 'Groceries', 'Everyday grocery store'],
-  ['Metro Recharge', '9000000203', 'NILA', 'Travel', 'Demo transit and recharge counter'],
+  ['Chai Point', '9000000201', 'SAHY', 'Cafe', 'Tea, coffee and quick bites', '5812'],
+  ['Mitra Grocers', '9000000202', 'KONK', 'Groceries', 'Everyday grocery store', '5411'],
+  ['Metro Recharge', '9000000203', 'NILA', 'Travel', 'Demo transit and recharge counter', '4111'],
 ];
 // [from, to, rupees, note, days ago]
 const PAYMENTS = [[0, 1, 1450, 'Dinner split', 1], [2, 0, 800, 'Movie tickets', 3], [0, 3, 5000, 'Rent share', 5], [1, 2, 350, 'Cab', 2], [3, 0, 220, 'Snacks', 0]];
 
 await mongoose.connect(MONGO_URI, { dbName: 'paysphere' });
 const made = [];
-for (const [name, mobile, bankCode, rupees] of PEOPLE) {
+for (const [name, mobile, bankCode, rupees, accountType] of PEOPLE) {
   const existing = await Customer.findOne({ mobile });
   if (existing) {
     if (!existing.email) { existing.email = `demo${mobile}@example.test`; await existing.save(); }
@@ -36,7 +37,7 @@ for (const [name, mobile, bankCode, rupees] of PEOPLE) {
   const email = `demo${mobile}@example.test`;
   const customer = await Customer.create({ name, mobile, email, dob: new Date('1995-06-15T00:00:00Z'), passwordHash: await bcrypt.hash(DEMO_PASSWORD, 10) });
   const account = await Account.create({
-    customer: customer.id, bankCode, ifsc: ifscFor(bankCode), accountNumber: newAccountNumber(), balancePaise: rupees * 100,
+    customer: customer.id, bankCode, ifsc: ifscFor(bankCode), accountType, accountNumber: newAccountNumber(), balancePaise: rupees * 100,
     card: { number: card.number, expiry: card.expiry, cvvHash: await bcrypt.hash(card.cvv, 10) },
   });
   const upiId = makeUpiId(name.split(' ')[0], mobile.slice(-4));
@@ -70,18 +71,18 @@ if (made.length === PEOPLE.length) {
   console.log('Added sample history');
 }
 
-for (const [name, mobile, bankCode, category, description] of MERCHANTS) {
+for (const [name, mobile, bankCode, category, description, mcc] of MERCHANTS) {
   let customer = await Customer.findOne({ mobile });
   if (!customer) customer = await Customer.create({ name, mobile, email: `demo${mobile}@example.test`, dob: new Date('1995-06-15T00:00:00Z'), passwordHash: await bcrypt.hash(DEMO_PASSWORD, 10) });
   else if (!customer.email) { customer.email = `demo${mobile}@example.test`; await customer.save(); }
-  await Customer.updateOne({ _id: customer.id }, { $set: { name, isMerchant: true, merchantCategory: category, merchantDescription: description } });
+  await Customer.updateOne({ _id: customer.id }, { $set: { name, isMerchant: true, merchantCategory: category, merchantDescription: description, merchantCode: mcc, merchantVerified: true } });
   customer.name = name;
 
   let account = await Account.findOne({ customer: customer.id });
   if (!account) {
     const card = newCard();
     account = await Account.create({
-      customer: customer.id, bankCode, ifsc: ifscFor(bankCode), accountNumber: newAccountNumber(), balancePaise: 0,
+      customer: customer.id, bankCode, ifsc: ifscFor(bankCode), accountType: 'CURRENT', accountNumber: newAccountNumber(), balancePaise: 0,
       card: { number: card.number, expiry: card.expiry, cvvHash: await bcrypt.hash(card.cvv, 10) },
     });
   }

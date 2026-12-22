@@ -1,0 +1,410 @@
+import { Router } from 'express';
+import { randomBytes } from 'node:crypto';
+import mongoose from 'mongoose';
+import { Account, BlockedPayee, Customer, Dispute, Notification, Payment, Refund, UpiProfile } from '../models/index.js';
+import { allow, str, HttpError } from '../middleware/auth.js';
+import { attempt } from '../middleware/rateLimit.js';
+import { isValidPaise } from '../utils/lib.js';
+import { isValidIdempotencyKey, newTxnId } from '../utils/paymentStates.js';
+import { now as clockNow } from '../utils/clock.js';
+import { checkPin } from './pay.js';
+import * as bankService from '../services/bankService.js';
+
+export const safety = Router();
+
+const formatRupees = (paise) => `Rs ${(paise / 100).toFixed(2)}`;
+const makeTicketId = () => `DSP-${randomBytes(4).toString('hex').toUpperCase()}`;
+const makeRefundId = () => `RFD-${randomBytes(5).toString('hex').toUpperCase()}`;
+
+// ---------- Blocked Payees ----------
+safety.get('/blocked', allow('upi'), async (req, res) => {
+  const rows = await BlockedPayee.find({ owner: req.user.id }).sort({ createdAt: -1 }).limit(100);
+  const ids = rows.map((r) => r.blockedCustomer);
+  const customers = ids.length ? await Customer.find({ _id: { $in: ids } }).select('name') : [];
+  const nameById = new Map(customers.map((c) => [c.id, c.name]));
+  res.json(rows.map((r) => ({
+    id: r.id,
+    upiId: r.upiId,
+    name: nameById.get(String(r.blockedCustomer)) || r.upiId,
+    reason: r.reason || '',
+    at: r.createdAt,
+  })));
+});
+
+safety.post('/block', allow('upi'), async (req, res) => {
+  await attempt(`block:${req.user.id}`, 40);
+  const upiId = str(req.body.upiId, 'upiId').toLowerCase();
+  const reason = typeof req.body.reason === 'string' ? req.body.reason.trim().slice(0, 160) : '';
+  const profile = await UpiProfile.findOne({ upiId });
+  if (!profile) throw new HttpError(404, 'No PaySphere user found');
+  if (String(profile.customer) === req.user.id) throw new HttpError(400, 'You cannot block yourself');
+  const row = await BlockedPayee.findOneAndUpdate(
+    { owner: req.user.id, blockedCustomer: profile.customer },
+    { $set: { upiId: profile.upiId, reason } },
+    { upsert: true, new: true },
+  );
+  res.status(201).json({ id: row.id, upiId: row.upiId, reason: row.reason });
+});
+
+safety.delete('/block/:upiId', allow('upi'), async (req, res) => {
+  const upiId = str(req.params.upiId, 'upiId').toLowerCase();
+  const removed = await BlockedPayee.findOneAndDelete({ owner: req.user.id, upiId });
+  if (!removed) throw new HttpError(404, 'Payee is not blocked');
+  res.json({ ok: true, upiId });
+});
+
+// ---------- Self-freeze own account ----------
+safety.post('/accounts/:accountId/freeze', allow('upi'), async (req, res) => {
+  const accountId = str(req.params.accountId, 'accountId');
+  await checkPin(req.user.id, accountId, req.body.pin);
+  const account = await Account.findOneAndUpdate(
+    { _id: accountId, customer: req.user.id, status: 'active' },
+    { $set: { status: 'frozen' } },
+    { new: true },
+  );
+  if (!account) throw new HttpError(409, 'Account is not active or already frozen');
+  await Notification.create({
+    user: req.user.id,
+    actor: req.user.id,
+    type: 'security',
+    title: 'Account frozen',
+    body: `Your account ending ${account.accountNumber.slice(-4)} was frozen by you. Contact bank staff to unfreeze.`,
+  });
+  res.json({ status: account.status, last4: account.accountNumber.slice(-4) });
+});
+
+// ---------- Disputes, Wrong-Recipient Consent Return, Fraud Reports & Complaints ----------
+async function findPaymentByRef(ref) {
+  const byTxn = await Payment.findOne({ txnId: ref });
+  if (byTxn) return byTxn;
+  return mongoose.isValidObjectId(ref) ? Payment.findById(ref) : null;
+}
+
+safety.get('/disputes', allow('upi'), async (req, res) => {
+  const me = req.user.id;
+  const rows = await Dispute.find({ $or: [{ raisedBy: me }, { counterparty: me }] })
+    .sort({ createdAt: -1 })
+    .limit(100);
+  const userIds = [...new Set(rows.flatMap((d) => [String(d.raisedBy), d.counterparty ? String(d.counterparty) : null]).filter(Boolean))];
+  const customers = userIds.length ? await Customer.find({ _id: { $in: userIds } }).select('name') : [];
+  const nameById = new Map(customers.map((c) => [c.id, c.name]));
+  res.json(rows.map((d) => ({
+    ticketId: d.ticketId,
+    txnId: d.txnId,
+    type: d.type,
+    reason: d.reason,
+    amountPaise: d.amountPaise,
+    status: d.status,
+    recipientConsent: d.recipientConsent,
+    returnTxnId: d.returnTxnId || null,
+    resolutionNote: d.resolutionNote || null,
+    raisedByMe: String(d.raisedBy) === me,
+    raisedByName: nameById.get(String(d.raisedBy)) || 'Customer',
+    counterpartyName: d.counterparty ? (nameById.get(String(d.counterparty)) || 'Recipient') : null,
+    createdAt: d.createdAt,
+    resolvedAt: d.resolvedAt || null,
+  })));
+});
+
+safety.post('/disputes', allow('upi'), async (req, res) => {
+  await attempt(`dispute:${req.user.id}`, 20);
+  const txnRef = str(req.body.txnId, 'txnId');
+  const type = str(req.body.type, 'type').toUpperCase();
+  const reason = str(req.body.reason, 'reason').slice(0, 400);
+  if (!['WRONG_RECIPIENT', 'FRAUD', 'COMPLAINT'].includes(type)) {
+    throw new HttpError(400, 'Dispute type must be WRONG_RECIPIENT, FRAUD, or COMPLAINT');
+  }
+  const payment = await findPaymentByRef(txnRef);
+  if (!payment || String(payment.payer) !== req.user.id) {
+    throw new HttpError(404, 'Payment not found');
+  }
+  if (payment.self) throw new HttpError(400, 'Cannot raise a dispute on a self-transfer');
+  if (type === 'WRONG_RECIPIENT') {
+    if (payment.status !== 'success' || !payment.payee) {
+      throw new HttpError(409, 'Wrong-recipient return requests apply only to completed person/merchant payments');
+    }
+    const remaining = payment.amountPaise - (payment.refundedPaise || 0);
+    if (remaining <= 0) throw new HttpError(409, 'This payment has already been fully returned or refunded');
+  }
+
+  const canonicalTxnId = payment.txnId || `PS-${payment.id.toUpperCase()}`;
+  const duplicate = await Dispute.exists({
+    txnId: canonicalTxnId,
+    raisedBy: req.user.id,
+    type,
+    status: { $in: ['OPEN', 'AWAITING_CONSENT', 'UNDER_REVIEW'] },
+  });
+  if (duplicate) throw new HttpError(409, 'An active ticket of this type already exists for this transaction');
+
+  const status = type === 'WRONG_RECIPIENT'
+    ? 'AWAITING_CONSENT'
+    : type === 'FRAUD'
+      ? 'UNDER_REVIEW'
+      : 'OPEN';
+  const ticketId = makeTicketId();
+  const amountPaise = type === 'WRONG_RECIPIENT'
+    ? Math.max(1, payment.amountPaise - (payment.refundedPaise || 0))
+    : payment.amountPaise;
+
+  const doc = await Dispute.create({
+    ticketId,
+    payment: payment._id,
+    txnId: canonicalTxnId,
+    raisedBy: req.user.id,
+    counterparty: payment.payee || undefined,
+    type,
+    reason,
+    amountPaise,
+    status,
+    recipientConsent: type === 'WRONG_RECIPIENT' ? 'PENDING' : 'DECLINED',
+  });
+
+  if (type === 'FRAUD') {
+    await Payment.updateOne(
+      { _id: payment._id },
+      { $addToSet: { riskFlags: 'FRAUD_REPORTED' }, $set: { escalated: true } },
+    );
+  }
+  if (type === 'WRONG_RECIPIENT' && payment.payee) {
+    await Notification.create({
+      user: payment.payee,
+      actor: req.user.id,
+      type: 'dispute',
+      title: 'Wrong-recipient return request',
+      body: `${payment.payerName} asked to return ${formatRupees(amountPaise)} (${canonicalTxnId}). Money moves only with your consent.`,
+      payment: payment._id,
+    });
+  }
+
+  res.status(201).json({
+    ticketId: doc.ticketId,
+    txnId: doc.txnId,
+    type: doc.type,
+    status: doc.status,
+    amountPaise: doc.amountPaise,
+    recipientConsent: doc.recipientConsent,
+  });
+});
+
+// Wrong-recipient return: money moves ONLY with recipient PIN consent inside a DB transaction
+safety.post('/disputes/:ticketId/consent', allow('upi'), async (req, res) => {
+  const ticketId = str(req.params.ticketId, 'ticketId');
+  const action = str(req.body.action, 'action').toLowerCase();
+  if (!['approve', 'decline'].includes(action)) throw new HttpError(400, 'Choose approve or decline');
+
+  const doc = await Dispute.findOne({ ticketId, counterparty: req.user.id, type: 'WRONG_RECIPIENT' });
+  if (!doc) throw new HttpError(404, 'Return request not found');
+  if (doc.status !== 'AWAITING_CONSENT') throw new HttpError(409, 'This return request has already been answered');
+
+  if (action === 'decline') {
+    const updated = await Dispute.findOneAndUpdate(
+      { _id: doc._id, status: 'AWAITING_CONSENT' },
+      { $set: { recipientConsent: 'DECLINED', status: 'REJECTED', resolvedAt: clockNow(), resolutionNote: 'Recipient declined return' } },
+      { new: true },
+    );
+    if (!updated) throw new HttpError(409, 'Already answered');
+    await Notification.create({
+      user: doc.raisedBy,
+      actor: req.user.id,
+      type: 'dispute',
+      title: 'Return request declined',
+      body: `The recipient declined ticket ${doc.ticketId}. No money was moved.`,
+      payment: doc.payment,
+    });
+    return res.json({ ticketId: updated.ticketId, status: updated.status, recipientConsent: updated.recipientConsent });
+  }
+
+  const accountId = str(req.body.accountId, 'accountId');
+  await checkPin(req.user.id, accountId, req.body.pin);
+
+  const payment = await Payment.findById(doc.payment);
+  if (!payment?.payerAccount) throw new HttpError(409, 'Original payer account unavailable');
+  const returnTxnId = newTxnId();
+  let updatedDispute;
+
+  await mongoose.connection.transaction(async (session) => {
+    const locked = await Dispute.findOneAndUpdate(
+      { _id: doc._id, status: 'AWAITING_CONSENT' },
+      { $set: { recipientConsent: 'APPROVED', status: 'RETURNED', returnTxnId, resolvedAt: clockNow(), resolutionNote: 'Returned with recipient consent' } },
+      { session, new: true },
+    );
+    if (!locked) throw new HttpError(409, 'Already answered');
+
+    const capped = await Payment.findOneAndUpdate(
+      {
+        _id: payment._id,
+        status: 'success',
+        $expr: { $lte: [{ $add: [{ $ifNull: ['$refundedPaise', 0] }, doc.amountPaise] }, '$amountPaise'] },
+      },
+      { $inc: { refundedPaise: doc.amountPaise } },
+      { session, new: true },
+    );
+    if (!capped) throw new HttpError(409, 'Return exceeds remaining payment balance');
+
+    await bankService.transfer({
+      fromId: accountId,
+      toId: payment.payerAccount,
+      customerId: req.user.id,
+      amountPaise: doc.amountPaise,
+      fromNote: `Return for ${doc.txnId} (${doc.ticketId})`,
+      toNote: `Wrong-recipient return (${doc.ticketId})`,
+      txnId: returnTxnId,
+      journalPurpose: 'REFUND',
+    }, session);
+
+    await Notification.create([{
+      user: doc.raisedBy,
+      actor: req.user.id,
+      type: 'dispute',
+      title: 'Money returned',
+      body: `${formatRupees(doc.amountPaise)} was returned with recipient consent (${returnTxnId}).`,
+      payment: payment._id,
+    }], { session });
+    updatedDispute = locked;
+  });
+
+  res.json({
+    ticketId: updatedDispute.ticketId,
+    status: updatedDispute.status,
+    recipientConsent: updatedDispute.recipientConsent,
+    returnTxnId,
+  });
+});
+
+// ---------- Merchant Refunds (full or partial, idempotent, capped at remaining amount) ----------
+safety.get('/refunds', allow('upi'), async (req, res) => {
+  const me = req.user.id;
+  const rows = await Refund.find({ $or: [{ merchant: me }, { customer: me }] }).sort({ createdAt: -1 }).limit(100);
+  res.json(rows.map((r) => ({
+    refundId: r.refundId,
+    txnId: r.txnId,
+    amountPaise: r.amountPaise,
+    reason: r.reason,
+    status: r.status,
+    issuedByMe: String(r.merchant) === me,
+    at: r.createdAt,
+  })));
+});
+
+safety.post('/payments/:txnId/refund', allow('upi'), async (req, res) => {
+  await attempt(`refund:${req.user.id}`, 40);
+  const txnRef = str(req.params.txnId, 'txnId');
+  const rawKey = req.get('Idempotency-Key') || req.body.idempotencyKey || req.body.requestId;
+  const idempotencyKey = str(rawKey, 'idempotencyKey');
+  if (!isValidIdempotencyKey(idempotencyKey)) throw new HttpError(400, 'Invalid idempotency key');
+
+  const amountPaise = req.body.amountPaise;
+  if (!isValidPaise(amountPaise)) throw new HttpError(400, 'Invalid refund amount');
+  const reason = typeof req.body.reason === 'string' && req.body.reason.trim()
+    ? req.body.reason.trim().slice(0, 200)
+    : 'Merchant refund';
+
+  const merchantCustomer = await bankService.getCustomer(req.user.id);
+  if (!merchantCustomer?.isMerchant) {
+    throw new HttpError(403, 'Only merchants can issue refunds. For wrong transfers, raise a dispute.');
+  }
+
+  // Idempotent replay never refunds twice
+  const earlier = await Refund.findOne({ merchant: req.user.id, idempotencyKey });
+  if (earlier) {
+    return res.json({
+      refundId: earlier.refundId,
+      txnId: earlier.txnId,
+      amountPaise: earlier.amountPaise,
+      reason: earlier.reason,
+      status: earlier.status,
+      replayed: true,
+    });
+  }
+
+  const payment = await findPaymentByRef(txnRef);
+  if (!payment || String(payment.payee) !== req.user.id || payment.self) {
+    throw new HttpError(404, 'Merchant payment not found');
+  }
+  if (payment.status !== 'success') {
+    throw new HttpError(409, 'Only completed payments can be refunded');
+  }
+  if (!payment.payerAccount) throw new HttpError(409, 'Customer account unavailable for refund');
+
+  const profile = await UpiProfile.findOne({ customer: req.user.id });
+  const merchantAccountId = str(req.body.accountId || String(payment.payeeAccount || profile?.links[0]?.account || ''), 'accountId');
+  await checkPin(req.user.id, merchantAccountId, req.body.pin);
+
+  const refundId = makeRefundId();
+  const canonicalTxnId = payment.txnId || `PS-${payment.id.toUpperCase()}`;
+  let created;
+  let remainingAfter = 0;
+
+  try {
+    await mongoose.connection.transaction(async (session) => {
+      const updated = await Payment.findOneAndUpdate(
+        {
+          _id: payment._id,
+          status: 'success',
+          $expr: { $lte: [{ $add: [{ $ifNull: ['$refundedPaise', 0] }, amountPaise] }, '$amountPaise'] },
+        },
+        { $inc: { refundedPaise: amountPaise } },
+        { session, new: true },
+      );
+      if (!updated) throw new HttpError(409, 'Refund exceeds remaining refundable amount');
+      remainingAfter = updated.amountPaise - (updated.refundedPaise || 0);
+
+      const { journal } = await bankService.transfer({
+        fromId: merchantAccountId,
+        toId: payment.payerAccount,
+        customerId: req.user.id,
+        amountPaise,
+        fromNote: `Refund ${refundId} for ${canonicalTxnId}`,
+        toNote: `Refund from ${merchantCustomer.name} (${refundId})`,
+        txnId: refundId,
+        journalPurpose: 'REFUND',
+      }, session);
+
+      [created] = await Refund.create([{
+        refundId,
+        payment: payment._id,
+        txnId: canonicalTxnId,
+        merchant: req.user.id,
+        customer: payment.payer,
+        amountPaise,
+        reason,
+        idempotencyKey,
+        journalId: journal.journalId,
+        status: 'SUCCESS',
+      }], { session });
+
+      await Notification.create([{
+        user: payment.payer,
+        actor: req.user.id,
+        type: 'refund',
+        title: 'Refund received',
+        body: `Server confirmed: ${formatRupees(amountPaise)} refunded by ${merchantCustomer.name} (${refundId}).`,
+        payment: payment._id,
+      }], { session });
+    });
+  } catch (e) {
+    if (e.code === 11000) {
+      const replay = await Refund.findOne({ merchant: req.user.id, idempotencyKey });
+      if (replay) {
+        return res.json({
+          refundId: replay.refundId,
+          txnId: replay.txnId,
+          amountPaise: replay.amountPaise,
+          reason: replay.reason,
+          status: replay.status,
+          replayed: true,
+        });
+      }
+    }
+    throw e;
+  }
+
+  res.status(201).json({
+    refundId: created.refundId,
+    txnId: created.txnId,
+    amountPaise: created.amountPaise,
+    remainingRefundablePaise: remainingAfter,
+    reason: created.reason,
+    status: created.status,
+  });
+});

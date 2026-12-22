@@ -34,7 +34,7 @@ export function hostGate(envName) {
 export function cors(req, res, next) {
   const origin = req.get('origin');
   if (origin && allowedOrigins().includes(origin)) {
-    res.set({ 'Access-Control-Allow-Origin': origin, Vary: 'Origin', 'Access-Control-Allow-Headers': 'Authorization, Content-Type', 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS', 'Access-Control-Max-Age': '600' });
+    res.set({ 'Access-Control-Allow-Origin': origin, Vary: 'Origin', 'Access-Control-Allow-Headers': 'Authorization, Content-Type, Idempotency-Key', 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS', 'Access-Control-Max-Age': '600' });
   }
   if (req.method === 'OPTIONS') return res.sendStatus(204);
   next();

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, rupees, useRun, formData } from '../lib/ui.jsx';
 import Icon from '../components/Icon.jsx';
+import PinPad from '../components/PinPad.jsx';
 import { initialsOf } from './Home.jsx';
 
 const paiseFromRupees = (value) => {
@@ -15,6 +16,9 @@ export default function Money({ token, people, accounts, logout, close, onChange
   const [error, run] = useRun(logout);
   const [message, setMessage] = useState('');
   const [answering, setAnswering] = useState(null);
+  const [pinOrder, setPinOrder] = useState(null);
+  const [pin, setPin] = useState('');
+  const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => setRequests(await api('/upi/requests', { token })), [token]);
   useEffect(() => { run(load); }, [load]);
@@ -48,14 +52,57 @@ export default function Money({ token, people, accounts, logout, close, onChange
     });
   };
 
-  const respond = (item, action, e) => {
-    const values = e ? formData(e) : {};
+  const startPay = (item, e) => {
+    const values = formData(e);
+    setPin('');
+    setPinOrder({ item, accountId: values.accountId });
+  };
+
+  const respond = (item, action, extra = {}) => {
     run(async () => {
-      await api(`/upi/requests/${item.id}/respond`, { token, body: { action, accountId: values.accountId, pin: values.pin } });
-      setAnswering(null); setMessage(action === 'accept' ? 'Request paid' : 'Request declined');
-      await load(); onChanged();
+      setBusy(true);
+      try {
+        await api(`/upi/requests/${item.id}/respond`, { token, body: { action, ...extra } });
+        setAnswering(null); setPinOrder(null); setPin('');
+        setMessage(action === 'accept' ? 'Request paid' : 'Request declined');
+        await load(); onChanged();
+      } catch (e) {
+        if (action === 'accept') setPin('');
+        throw e;
+      } finally {
+        setBusy(false);
+      }
     });
   };
+
+  if (pinOrder) {
+    const acct = accounts.find((a) => a.id === pinOrder.accountId);
+    return (
+      <div className="pay-screen">
+        <div className="pay-top">
+          <button className="round" aria-label="Back" disabled={busy} onClick={() => { setPinOrder(null); setPin(''); }}><Icon name="back" /></button>
+          <b>Pay request</b>
+          <i className="bubble ok"><Icon name="check" /></i>
+        </div>
+        <div className="body">
+          <div className="pinpad-screen">
+            <PinPad
+              length={6}
+              value={pin}
+              onChange={setPin}
+              onSubmit={(enteredPin) => respond(pinOrder.item, 'accept', { accountId: pinOrder.accountId, pin: enteredPin })}
+              meta="You will PAY · Collect request"
+              amount={rupees(pinOrder.item.amountPaise)}
+              title="Enter UPI PIN to PAY"
+              subtitle={`Paying ${pinOrder.item.name}${pinOrder.item.note ? ` · ${pinOrder.item.note}` : ''}`}
+              error={error}
+              busy={busy}
+            />
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return <>
     <div className="pay-top">
@@ -68,7 +115,8 @@ export default function Money({ token, people, accounts, logout, close, onChange
           <button key={key} className={`chip ${view === key ? 'on' : ''}`} onClick={() => { setView(key); setMessage(''); }}>{label}</button>)}
       </div>
       {view === 'request' && <form className="card stack" onSubmit={submitRequest}>
-        <h2>Ask someone to pay you</h2>
+        <h2>Merchant collect request</h2>
+        <p className="muted">Collect requests are allowed from verified merchants only. Friends splitting an expense should use <b>Split bill</b>.</p>
         <label>UPI ID<input name="to" placeholder="name@paysphere" list="money-people" required /></label>
         <datalist id="money-people">{people.map((p) => <option key={p.upiId} value={p.upiId}>{p.name}</option>)}</datalist>
         <div className="money-people">{people.map((p) => <button type="button" key={p.upiId} className="person-button" onClick={(e) => { e.currentTarget.closest('form').elements.to.value = p.upiId; }}><span className="avatar">{initialsOf(p.name)}</span>{p.name.split(' ')[0]}</button>)}</div>
@@ -92,15 +140,15 @@ export default function Money({ token, people, accounts, logout, close, onChange
         {requests.length === 0 ? <p className="muted">No requests yet</p> : <div className="list">
           {requests.map((r) => <div className="request-row" key={r.id}>
             <i className={`bubble ${r.outgoing ? '' : 'yellow'}`}><Icon name={r.outgoing ? 'up' : 'down'} /></i>
-            <span><b>{r.outgoing ? `You asked ${r.name}` : `${r.name} asked you`}</b><small>{r.note || (r.splitGroup ? 'Split bill' : 'Money request')} · {new Date(r.at).toLocaleDateString('en-IN')}</small></span>
+            <span><b>{r.outgoing ? `You asked ${r.name}` : `${r.name} requested`}</b><small>{r.note || (r.splitGroup ? 'Split bill' : 'Collect request')} · {new Date(r.at).toLocaleDateString('en-IN')}</small>{!r.outgoing && r.status === 'pending' && <span className="pay-warning-pill">You will PAY{r.verifiedMerchant ? ' · Verified merchant' : ''}{r.mcc ? ` · MCC ${r.mcc}` : ''}</span>}</span>
             <b>{rupees(r.amountPaise)}</b>
             <small className={`request-status ${r.status}`}>{r.status}</small>
             {!r.outgoing && r.status === 'pending' && <div className="request-actions">
-              {answering === r.id ? <form className="stack" onSubmit={(e) => respond(r, 'accept', e)}>
+              {answering === r.id ? <form className="stack" onSubmit={(e) => startPay(r, e)}>
+                <p className="spoof-alert danger">Approving deducts <b>{rupees(r.amountPaise)}</b> from your account — <b>You will PAY</b>.</p>
                 <select name="accountId" required defaultValue={accounts[0]?.id}>{accounts.map((a) => <option key={a.id} value={a.id}>{a.bankName} ···· {a.last4}</option>)}</select>
-                <input name="pin" type="password" inputMode="numeric" pattern="\d{6}" placeholder="6-digit UPI PIN" required />
-                <button>Pay request</button><button type="button" className="ghost" onClick={() => setAnswering(null)}>Cancel</button>
-              </form> : <><button className="chip on" onClick={() => setAnswering(r.id)}>Pay</button><button className="chip" onClick={() => respond(r, 'decline')}>Decline</button></>}
+                <button>Continue to PIN (You will PAY)</button><button type="button" className="ghost" onClick={() => setAnswering(null)}>Cancel</button>
+              </form> : <><button className="chip on" onClick={() => setAnswering(r.id)}>Pay {rupees(r.amountPaise)}</button><button className="chip" onClick={() => respond(r, 'decline')}>Decline</button></>}
             </div>}
           </div>)}
         </div>}

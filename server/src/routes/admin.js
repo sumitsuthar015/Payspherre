@@ -5,6 +5,7 @@ import { Staff, Customer, Account, Ledger, DepositRequest, Payment, AuditLog } f
 import { sign, allow, str, HttpError } from '../middleware/auth.js';
 import { loginLimit } from '../middleware/rateLimit.js';
 import { isValidPaise, parseDob, isAdult } from '../utils/lib.js';
+import * as bankService from '../services/bankService.js';
 
 export const admin = Router();
 
@@ -18,7 +19,7 @@ admin.post('/login', loginLimit, async (req, res) => {
   const s = await Staff.findOne({ username: str(req.body.username, 'username') });
   if (!s || !(await bcrypt.compare(str(req.body.password, 'password'), s.passwordHash)))
     throw new HttpError(401, 'Wrong username or password');
-  res.json({ token: sign(s.id, s.role, s.tokenVersion), role: s.role });
+  res.json({ id: s.id, token: sign(s.id, s.role, s.tokenVersion), role: s.role });
 });
 
 admin.post('/logout-all', allow('employee', 'manager'), async (req, res) => {
@@ -201,14 +202,15 @@ admin.post('/deposits/:id/approve', allow('manager'), async (req, res) => {
       { status: 'approved', decidedBy: req.user.id },
       { session, new: true });
     if (!d) throw new HttpError(409, 'Request is not pending');
-    const a = await Account.findOneAndUpdate(
-      { _id: d.account, status: 'active' },
-      { $inc: { balancePaise: d.amountPaise } },
-      { session, new: true });
-    if (!a) throw new HttpError(409, 'Account is not active');
-    await Ledger.create([{ account: a.id, type: 'credit', amountPaise: d.amountPaise,
-      balanceAfterPaise: a.balancePaise, note: 'Bank deposit' }], { session });
-    await audit(req.user.id, 'deposit.approve', 'deposit', d.id, `Approved deposit of ${d.amountPaise} paise`, { account: a.id, amountPaise: d.amountPaise }, session);
+    const { account: a, journal } = await bankService.credit({
+      toId: d.account,
+      amountPaise: d.amountPaise,
+      note: 'Bank deposit',
+      txnId: `DEP-${d.id}`,
+      journalPurpose: 'DEPOSIT',
+      counterSystemCode: 'DEPOSIT_POOL',
+    }, session);
+    await audit(req.user.id, 'deposit.approve', 'deposit', d.id, `Approved deposit of ${d.amountPaise} paise`, { account: a.id, amountPaise: d.amountPaise, journalId: journal.journalId }, session);
   });
   res.json({ ok: true });
 });

@@ -1,32 +1,60 @@
 import { useState } from 'react';
 import { api, useRun } from '../lib/ui.jsx';
 import Sheet from '../components/Sheet.jsx';
-import PinInput from '../components/PinInput.jsx';
+import PinPad from '../components/PinPad.jsx';
 import SetAppPin from './SetAppPin.jsx';
 
 // Manage the app PIN from Profile: set, change, remove, or lock the app right now
 export default function AppLockPanel({ token, pinSet, logout, onPinSet, onPinRemoved, onLockNow, close }) {
   const [mode, setMode] = useState(null); // change | remove
+  const [step, setStep] = useState(0); // change: 0=old, 1=new, 2=confirm; remove: 0=old
   const [oldPin, setOldPin] = useState('');
   const [newPin, setNewPin] = useState('');
-  const [again, setAgain] = useState('');
+  const [pin, setPin] = useState('');
+  const [localError, setLocalError] = useState('');
+  const [busy, setBusy] = useState(false);
   const [done, setDone] = useState('');
   const [error, run] = useRun(); // a wrong PIN is a 401 here, so it must not log the person out
 
-  const back = () => { setMode(null); setOldPin(''); setNewPin(''); setAgain(''); };
-  const change = (e) => {
-    e.preventDefault();
-    run(async () => {
-      if (newPin !== again) throw new Error('The two new PINs do not match');
-      onPinSet((await api('/upi/app-pin/change', { token, body: { oldPin, newPin } })).lockToken);
-      back(); setDone('App PIN changed');
-    });
+  const back = () => { setMode(null); setStep(0); setOldPin(''); setNewPin(''); setPin(''); setLocalError(''); };
+
+  const handleChangeStep = (entered) => {
+    setLocalError('');
+    if (step === 0) {
+      setOldPin(entered); setPin(''); setStep(1);
+    } else if (step === 1) {
+      setNewPin(entered); setPin(''); setStep(2);
+    } else {
+      if (entered !== newPin) {
+        setLocalError('The two new PINs do not match.');
+        setNewPin(''); setPin(''); setStep(1);
+        return;
+      }
+      run(async () => {
+        setBusy(true);
+        try {
+          onPinSet((await api('/upi/app-pin/change', { token, body: { oldPin, newPin: entered } })).lockToken);
+          back(); setDone('App PIN changed');
+        } catch (e) {
+          setPin('');
+          if (e.status === 401) { setOldPin(''); setNewPin(''); setStep(0); }
+          throw e;
+        } finally { setBusy(false); }
+      });
+    }
   };
-  const remove = (e) => {
-    e.preventDefault();
+
+  const handleRemove = (entered) => {
+    setLocalError('');
     run(async () => {
-      await api('/upi/app-pin/remove', { token, body: { pin: oldPin } });
-      onPinRemoved(); back(); setDone('App PIN removed. Anyone who opens this app will see your details.');
+      setBusy(true);
+      try {
+        await api('/upi/app-pin/remove', { token, body: { pin: entered } });
+        onPinRemoved(); back(); setDone('App PIN removed. Anyone who opens this app will see your details.');
+      } catch (e) {
+        setPin('');
+        throw e;
+      } finally { setBusy(false); }
     });
   };
 
@@ -40,24 +68,41 @@ export default function AppLockPanel({ token, pinSet, logout, onPinSet, onPinRem
       {pinSet && !mode && <div className="stack">
         <p className="muted">App lock is <b>on</b>. The app asks for your PIN when it opens, after 3 minutes without use, and when it was in the background.</p>
         <button onClick={() => { setDone(''); onLockNow(); }}>Lock app now</button>
-        <button className="ghost" onClick={() => { setDone(''); setMode('change'); }}>Change PIN</button>
-        <button className="ghost" onClick={() => { setDone(''); setMode('remove'); }}>Remove PIN</button>
+        <button className="ghost" onClick={() => { setDone(''); setMode('change'); setStep(0); setPin(''); }}>Change PIN</button>
+        <button className="ghost" onClick={() => { setDone(''); setMode('remove'); setStep(0); setPin(''); }}>Remove PIN</button>
       </div>}
-      {pinSet && mode === 'change' && <form className="stack" onSubmit={change}>
-        <PinInput label="Current PIN" value={oldPin} onChange={setOldPin} autoFocus />
-        <PinInput label="New 4-digit PIN" value={newPin} onChange={setNewPin} />
-        <PinInput label="Confirm new PIN" value={again} onChange={setAgain} />
-        {error && <p className="error">{error}</p>}
-        <button disabled={oldPin.length !== 4 || newPin.length !== 4 || again.length !== 4}>Save new PIN</button>
-        <button type="button" className="ghost" onClick={back}>Back</button>
-      </form>}
-      {pinSet && mode === 'remove' && <form className="stack" onSubmit={remove}>
-        <p className="muted">Enter your PIN to turn app lock off.</p>
-        <PinInput label="Current PIN" value={oldPin} onChange={setOldPin} autoFocus />
-        {error && <p className="error">{error}</p>}
-        <button disabled={oldPin.length !== 4}>Remove PIN</button>
-        <button type="button" className="ghost" onClick={back}>Back</button>
-      </form>}
+      {pinSet && mode === 'change' && (
+        <PinPad
+          key={`chg-${step}`}
+          compact
+          length={4}
+          value={pin}
+          onChange={(v) => { setLocalError(''); setPin(v); }}
+          onSubmit={handleChangeStep}
+          meta={`Step ${step + 1} of 3`}
+          title={step === 0 ? 'Current app PIN' : step === 1 ? 'New 4-digit PIN' : 'Confirm new PIN'}
+          subtitle={step === 0 ? 'Enter your current 4-digit app PIN.' : step === 1 ? 'Choose a new 4-digit PIN.' : 'Enter the new PIN again.'}
+          error={localError || error}
+          busy={busy}
+          extra={<div className="pinpad-links"><button type="button" className="ghost" disabled={busy} onClick={back}>Back</button></div>}
+        />
+      )}
+      {pinSet && mode === 'remove' && (
+        <PinPad
+          key="rem"
+          compact
+          length={4}
+          value={pin}
+          onChange={(v) => { setLocalError(''); setPin(v); }}
+          onSubmit={handleRemove}
+          meta="Turn off app lock"
+          title="Current app PIN"
+          subtitle="Enter your 4-digit PIN to remove app lock."
+          error={localError || error}
+          busy={busy}
+          extra={<div className="pinpad-links"><button type="button" className="ghost" disabled={busy} onClick={back}>Back</button></div>}
+        />
+      )}
     </Sheet>
   );
 }

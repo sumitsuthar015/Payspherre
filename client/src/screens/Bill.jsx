@@ -2,6 +2,7 @@ import { ResultMark, CountUp } from '../components/Result.jsx';
 import { useEffect, useState } from 'react';
 import { api, rupees, useRun, formData, newRequestId } from '../lib/ui.jsx';
 import Icon from '../components/Icon.jsx';
+import PinPad from '../components/PinPad.jsx';
 
 // "preset" comes from the bills screen and skips the steps already chosen there
 export default function Bill({ token, type, preset, accounts, logout, close }) {
@@ -9,6 +10,7 @@ export default function Bill({ token, type, preset, accounts, logout, close }) {
   const [details, setDetails] = useState(null); // provider and reference number
   const [bill, setBill] = useState(null); // fetched electricity bill
   const [order, setOrder] = useState(null);
+  const [pin, setPin] = useState('');
   const [done, setDone] = useState(null);
   const [busy, setBusy] = useState(false);
   const [account, setAccount] = useState(accounts[0].id);
@@ -33,19 +35,24 @@ export default function Bill({ token, type, preset, accounts, logout, close }) {
       setDetails(chosen);
     });
   };
-  const choose = (amountPaise) => setOrder({ ...details, type, amountPaise, accountId: account, requestId: newRequestId() });
-  const confirm = (e) => {
-    const { pin } = formData(e);
+  const choose = (amountPaise) => {
+    setPin('');
+    setOrder({ ...details, type, amountPaise, accountId: account, requestId: newRequestId() });
+  };
+  const confirm = (enteredPin) => {
     run(async () => {
       setBusy(true);
-      try { setDone(await api('/upi/bill', { token, body: { ...order, pin } })); }
+      try { setDone(await api('/upi/bill', { token, body: { ...order, pin: enteredPin } })); }
+      catch (e) { setPin(''); throw e; }
       finally { setBusy(false); }
     });
   };
-  const back = () => (preset ? close() : order ? setOrder(null) : details ? (setDetails(null), setBill(null)) : close());
+  const back = () => (preset ? close() : order ? (setOrder(null), setPin('')) : details ? (setDetails(null), setBill(null)) : close());
+
+  const acct = order ? accounts.find((a) => a.id === order.accountId) : null;
 
   return (
-    <>
+    <div className="pay-screen">
       <div className="pay-top">
         <button className="round" aria-label="Back" disabled={busy} onClick={done ? close : back}><Icon name="back" /></button>
         <b>{biller?.title ?? 'Bill payment'}</b>
@@ -99,16 +106,23 @@ export default function Bill({ token, type, preset, accounts, logout, close }) {
             )}
           </>
         ) : (
-          <form className="card center" onSubmit={confirm}>
-            <h2>Enter UPI PIN</h2>
-            <p>{rupees(order.amountPaise)} to {order.provider}</p>
-            <p className="muted">{order.reference}</p>
-            <input name="pin" type="password" inputMode="numeric" pattern="\d{6}" placeholder="6-digit PIN" required autoFocus />
-            <button disabled={busy}>{busy ? 'Paying…' : 'Confirm payment'}</button>
-          </form>
+          <div className="pinpad-screen">
+            <PinPad
+              length={6}
+              value={pin}
+              onChange={setPin}
+              onSubmit={confirm}
+              meta={acct ? `${acct.bankName} •••• ${acct.last4}` : 'Bill payment'}
+              amount={rupees(order.amountPaise)}
+              title="Enter UPI PIN"
+              subtitle={`${order.provider} · ${order.reference}`}
+              error={error}
+              busy={busy}
+            />
+          </div>
         )}
-        {error && <p className="error">{error}</p>}
+        {error && !order && <p className="error">{error}</p>}
       </div>
-    </>
+    </div>
   );
 }

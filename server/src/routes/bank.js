@@ -7,6 +7,8 @@ import { loginLimit, attempt } from '../middleware/rateLimit.js';
 import { parseDob, isAdult, BANKS, newCard, newAccountNumber, ifscFor, isValidPaise } from '../utils/lib.js';
 import { issueOtp, verifyOtp } from '../services/otp.js';
 import { sendSecurityAlert } from '../services/email.js';
+import { newTxnId } from '../utils/paymentStates.js';
+import * as bankService from '../services/bankService.js';
 
 export const bank = Router();
 
@@ -43,14 +45,16 @@ bank.post('/logout-all', allow('customer'), async (req, res) => {
 bank.post('/accounts', allow('customer'), async (req, res) => {
   const code = str(req.body.bankCode, 'bankCode');
   if (!BANKS.some((b) => b.code === code)) throw new HttpError(400, 'Unknown bank');
+  const rawType = typeof req.body.accountType === 'string' ? req.body.accountType.trim().toUpperCase() : 'SAVINGS';
+  if (!['SAVINGS', 'CURRENT'].includes(rawType)) throw new HttpError(400, 'Choose SAVINGS or CURRENT account type');
   const card = newCard();
   const a = await Account.create({
-    customer: req.user.id, bankCode: code, ifsc: ifscFor(code),
+    customer: req.user.id, bankCode: code, ifsc: ifscFor(code), accountType: rawType,
     accountNumber: newAccountNumber(),
     card: { number: card.number, expiry: card.expiry, cvvHash: await bcrypt.hash(card.cvv, 10) },
   });
   // CVV is shown only this once
-  res.status(201).json({ id: a.id, accountNumber: a.accountNumber, ifsc: a.ifsc, card });
+  res.status(201).json({ id: a.id, accountNumber: a.accountNumber, ifsc: a.ifsc, accountType: a.accountType, card });
 });
 
 bank.get('/me', allow('customer'), async (req, res) => {
@@ -142,16 +146,20 @@ bank.post('/fds', allow('customer'), async (req, res) => {
   maturityAt.setDate(Math.min(monthDay, new Date(maturityAt.getFullYear(), maturityAt.getMonth() + 1, 0).getDate()));
   let fd;
   await mongoose.connection.transaction(async (session) => {
-    const account = await Account.findOneAndUpdate(
-      { _id: accountId, customer: req.user.id, status: 'active', balancePaise: { $gte: amountPaise } },
-      { $inc: { balancePaise: -amountPaise } }, { session, new: true },
-    );
-    if (!account) throw new HttpError(409, 'Account not found, frozen or balance is too low');
+    const txnId = newTxnId();
+    const { account } = await bankService.debit({
+      fromId: accountId,
+      customerId: req.user.id,
+      amountPaise,
+      note: `Demo FD opened (${tenureMonths} months)`,
+      txnId,
+      journalPurpose: 'FD_OPEN',
+      counterSystemCode: 'FD_POOL',
+    }, session);
     [fd] = await FixedDeposit.create([{
       customer: req.user.id, account: account.id, principalPaise: amountPaise, tenureMonths,
       interestRateBps: 600, maturityAt,
     }], { session });
-    await Ledger.create([{ account: account.id, type: 'debit', amountPaise, balanceAfterPaise: account.balancePaise, note: `Demo FD opened (${tenureMonths} months)` }], { session });
   });
   res.status(201).json(fd);
 });
@@ -163,17 +171,19 @@ bank.post('/fds/:id/close', allow('customer'), async (req, res) => {
     if (!fd) throw new HttpError(404, 'Active fixed deposit not found');
     if (fd.maturityAt > new Date()) throw new HttpError(409, 'This FD has not matured yet');
     const interestPaise = Math.floor(fd.principalPaise * fd.interestRateBps * fd.tenureMonths / (10_000 * 12));
-    const account = await Account.findOneAndUpdate(
-      { _id: fd.account, customer: req.user.id, status: 'active' },
-      { $inc: { balancePaise: fd.principalPaise + interestPaise } }, { session, new: true },
-    );
-    if (!account) throw new HttpError(409, 'Linked account is not active');
     const closed = await FixedDeposit.findOneAndUpdate(
       { _id: fd.id, customer: req.user.id, status: 'active', maturityAt: { $lte: new Date() } },
       { $set: { status: 'closed', interestPaise, closedAt: new Date() } }, { session, new: true },
     );
     if (!closed) throw new HttpError(409, 'This FD was already closed');
-    await Ledger.create([{ account: account.id, type: 'credit', amountPaise: fd.principalPaise + interestPaise, balanceAfterPaise: account.balancePaise, note: `Demo FD matured (principal + interest)` }], { session });
+    await bankService.credit({
+      toId: fd.account,
+      amountPaise: fd.principalPaise + interestPaise,
+      note: 'Demo FD matured (principal + interest)',
+      txnId: `FDMAT-${closed.id}`,
+      journalPurpose: 'FD_CLOSE',
+      counterSystemCode: 'FD_POOL',
+    }, session);
     result = { id: closed.id, principalPaise: fd.principalPaise, interestPaise, maturityAt: fd.maturityAt, status: closed.status };
   });
   res.json(result);

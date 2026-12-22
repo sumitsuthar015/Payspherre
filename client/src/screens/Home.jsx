@@ -36,7 +36,7 @@ export function CardHead({ title, action, onAction }) {
   );
 }
 
-export default function Home({ name, upiId, account, history, people, merchants, onTransfer, onBalance, onScan, onSend, onPerson, onHistory, onBill, onAllBills, onAllPeople, onMoney, onMerchantPay, onRewards, onMyQr }) {
+export default function Home({ token, logout, name, upiId, account, history, people, merchants, onTransfer, onBalance, onScan, onSend, onPerson, onHistory, onBill, onAllBills, onAllPeople, onMoney, onMerchantPay, onRewards, onMyQr }) {
   const now = new Date();
   const hour = now.getHours();
   const greeting = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
@@ -188,7 +188,7 @@ export default function Home({ name, upiId, account, history, people, merchants,
 
       {merchants.length > 0 && (
         <div className="home-area-merchants">
-          <MerchantList merchants={merchants} onPay={onMerchantPay} />
+          <MerchantList token={token} logout={logout} merchants={merchants} onPay={onMerchantPay} />
         </div>
       )}
     </div>

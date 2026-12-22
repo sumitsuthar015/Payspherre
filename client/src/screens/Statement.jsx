@@ -1,14 +1,21 @@
 import { useState } from 'react';
-import { api, rupees, useRun, formData } from '../lib/ui.jsx';
+import { api, rupees, useRun } from '../lib/ui.jsx';
 import Sheet from '../components/Sheet.jsx';
+import PinPad from '../components/PinPad.jsx';
 import { statementCsv } from '../lib/csv.js';
 
 export default function Statement({ token, account, logout, close }) {
   const [data, setData] = useState(null);
+  const [pin, setPin] = useState('');
+  const [busy, setBusy] = useState(false);
   const [error, run] = useRun(logout);
-  const submit = (e) => {
-    const { pin } = formData(e);
-    run(async () => setData(await api('/upi/statement', { token, body: { accountId: account.id, pin } })));
+  const submit = (enteredPin) => {
+    run(async () => {
+      setBusy(true);
+      try { setData(await api('/upi/statement', { token, body: { accountId: account.id, pin: enteredPin } })); }
+      catch (e) { setPin(''); throw e; }
+      finally { setBusy(false); }
+    });
   };
   const download = () => {
     const url = URL.createObjectURL(new Blob(['﻿' + statementCsv(data.rows)], { type: 'text/csv' }));
@@ -20,10 +27,17 @@ export default function Statement({ token, account, logout, close }) {
   return (
     <Sheet title={`Statement • ${account.bankCode} •• ${account.last4}`} close={close}>
       {!data ? (
-        <form className="stack" onSubmit={submit}>
-          <input name="pin" type="password" inputMode="numeric" pattern="\d{6}" placeholder="Enter UPI PIN" required autoFocus />
-          <button>View statement</button>
-        </form>
+        <PinPad
+          compact
+          length={6}
+          value={pin}
+          onChange={setPin}
+          onSubmit={submit}
+          title="Enter UPI PIN"
+          subtitle="Verify to view your account statement."
+          error={error}
+          busy={busy}
+        />
       ) : (
         <>
           <p>Balance <b>{rupees(data.balancePaise)}</b></p>
@@ -39,7 +53,7 @@ export default function Statement({ token, account, logout, close }) {
           {data.rows.length > 0 && <button onClick={download}>Download CSV</button>}
         </>
       )}
-      {error && <p className="error">{error}</p>}
+      {error && data && <p className="error">{error}</p>}
     </Sheet>
   );
 }

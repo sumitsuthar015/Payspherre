@@ -1,24 +1,27 @@
 // Self transfer, pay to bank account, statement, people and messages
 import { Router } from 'express';
 import mongoose from 'mongoose';
-import { Customer, UpiProfile, Payment, Message, MoneyRequest, Notification } from '../models/index.js';
+import { Customer, UpiProfile, Payment, Message, MoneyRequest, Notification, BlockedPayee } from '../models/index.js';
 import { allow, str, HttpError } from '../middleware/auth.js';
 import { attempt } from '../middleware/rateLimit.js';
 import { isValidPaise } from '../utils/lib.js';
-import { assertDailyLimit, checkPin, send, settle } from './pay.js';
+import { PAYMENT_STATES, PER_PAYMENT_LIMIT, newTxnId } from '../utils/paymentStates.js';
+import { recordPaymentEvent } from '../services/ledger.js';
+import { assertDailyLimit, checkPin, readIdempotencyKey, send, settle } from './pay.js';
 import * as bankService from '../services/bankService.js';
 
 export const more = Router();
 
-function transferInput(body) {
+function transferInput(req) {
+  const body = req.body;
   const accountId = str(body.accountId, 'accountId');
-  const requestId = str(body.requestId, 'requestId');
-  if (!isValidPaise(body.amountPaise)) throw new HttpError(400, 'Invalid amount');
+  const requestId = readIdempotencyKey(req);
+  if (!isValidPaise(body.amountPaise) || body.amountPaise > PER_PAYMENT_LIMIT) throw new HttpError(400, 'Invalid amount');
   return { accountId, requestId, amountPaise: body.amountPaise, pin: body.pin };
 }
 
 more.post('/self', allow('upi'), async (req, res) => {
-  const { accountId, requestId, amountPaise, pin } = transferInput(req.body);
+  const { accountId, requestId, amountPaise, pin } = transferInput(req);
   const toAccountId = str(req.body.toAccountId, 'toAccountId');
   if (toAccountId === accountId) throw new HttpError(400, 'Choose two different accounts');
   const mine = await checkPin(req.user.id, accountId, pin);
@@ -31,9 +34,11 @@ more.post('/self', allow('upi'), async (req, res) => {
   const to = (await bankService.listAccounts(req.user.id)).find((a) => a.id === toAccountId);
   const { name } = await bankService.getCustomer(req.user.id);
   const label = `Own account ${to.bankCode} •• ${to.last4}`;
-  const record = { ...key, payee: req.user.id, self: true, payerName: name, payeeName: label, payerUpi: mine.upiId, payeeUpi: '', amountPaise };
-  await settle(res, record, (session) => bankService.transfer({
-    fromId: accountId, toId: toAccountId, amountPaise, fromNote: `Self transfer to ${label}`, toNote: 'Self transfer received',
+  const record = { ...key, idempotencyKey: requestId, payerAccount: accountId, payeeAccount: toAccountId, payee: req.user.id, self: true, payerName: name, payeeName: label, payerUpi: mine.upiId, payeeUpi: '', amountPaise };
+  await settle(res, record, (session, txnId) => bankService.transfer({
+    fromId: accountId, toId: toAccountId, customerId: req.user.id, amountPaise,
+    fromNote: `Self transfer to ${label}`, toNote: 'Self transfer received',
+    txnId, journalPurpose: 'SELF_TRANSFER',
   }, session));
 });
 
@@ -49,12 +54,12 @@ async function findBankPayee(body, myId) {
 }
 
 more.post('/bank-lookup', allow('upi'), async (req, res) => {
-  const { name } = await findBankPayee(req.body, req.user.id);
-  res.json({ name });
+  const { name, accountType } = await findBankPayee(req.body, req.user.id);
+  res.json({ name, accountType });
 });
 
 more.post('/bank-pay', allow('upi'), async (req, res) => {
-  const { accountId, requestId, amountPaise, pin } = transferInput(req.body);
+  const { accountId, requestId, amountPaise, pin } = transferInput(req);
   const mine = await checkPin(req.user.id, accountId, pin);
 
   const key = { payer: req.user.id, requestId };
@@ -63,9 +68,11 @@ more.post('/bank-pay', allow('upi'), async (req, res) => {
 
   const payee = await findBankPayee(req.body, req.user.id);
   const { name } = await bankService.getCustomer(req.user.id);
-  const record = { ...key, payee: payee.customerId, payerName: name, payeeName: payee.name, payerUpi: mine.upiId, payeeUpi: '', amountPaise, note: `A/C •• ${payee.last4}` };
-  await settle(res, record, (session) => bankService.transfer({
-    fromId: accountId, toId: payee.id, amountPaise, fromNote: `Bank transfer to ${payee.name}`, toNote: `Bank transfer from ${name}`,
+  const record = { ...key, idempotencyKey: requestId, payerAccount: accountId, payeeAccount: payee.id, payee: payee.customerId, payerName: name, payeeName: payee.name, payerUpi: mine.upiId, payeeUpi: '', amountPaise, note: `A/C •• ${payee.last4}` };
+  await settle(res, record, (session, txnId) => bankService.transfer({
+    fromId: accountId, toId: payee.id, customerId: req.user.id, amountPaise,
+    fromNote: `Bank transfer to ${payee.name}`, toNote: `Bank transfer from ${name}`,
+    txnId, journalPurpose: 'BANK_TRANSFER',
   }, session));
 });
 
@@ -134,15 +141,28 @@ more.post('/chat/:upiId', allow('upi'), async (req, res) => {
 
 more.post('/requests', allow('upi'), async (req, res) => {
   await attempt(`request:${req.user.id}`, 30);
+  const requester = await bankService.getCustomer(req.user.id);
+  if (!requester?.isMerchant || !requester?.merchantVerified) {
+    throw new HttpError(403, 'Collect requests are allowed from verified merchants only. Use Split bill for friends.');
+  }
   const upiId = str(req.body.to, 'to').toLowerCase();
   const to = await findPeer(upiId, req.user.id);
+  if (await BlockedPayee.exists({ owner: to, blockedCustomer: req.user.id })) {
+    throw new HttpError(403, 'Cannot send a collect request to this user');
+  }
   const amountPaise = req.body.amountPaise;
   if (!isValidPaise(amountPaise)) throw new HttpError(400, 'Enter an amount of at least Rs 1');
   const note = typeof req.body.note === 'string' ? req.body.note.trim().slice(0, 80) : '';
   const splitGroup = typeof req.body.splitGroup === 'string' ? req.body.splitGroup.slice(0, 80) : undefined;
   const request = await MoneyRequest.create({ from: req.user.id, to, amountPaise, note, splitGroup });
-  const { name } = await bankService.getCustomer(req.user.id);
-  await Notification.create({ user: to, actor: req.user.id, type: 'request', title: 'Money requested', body: `${name} requested money from you`, request: request.id });
+  await Notification.create({
+    user: to,
+    actor: req.user.id,
+    type: 'request',
+    title: 'Collect request — You will PAY',
+    body: `${requester.name} (verified merchant) requested Rs ${(amountPaise / 100).toFixed(2)}. Approving means You will PAY.`,
+    request: request.id,
+  });
   res.status(201).json({ id: request.id });
 });
 
@@ -173,16 +193,28 @@ more.get('/requests', allow('upi'), async (req, res) => {
   const peerIds = [...new Set(rows.map((r) => String(String(r.from) === me ? r.to : r.from)))];
   const [profiles, customers] = peerIds.length ? await Promise.all([
     UpiProfile.find({ customer: { $in: peerIds } }).select('customer upiId'),
-    Customer.find({ _id: { $in: peerIds } }).select('name'),
+    Customer.find({ _id: { $in: peerIds } }).select('name isMerchant merchantVerified merchantCode'),
   ]) : [[], []];
   const upiById = new Map(profiles.map((p) => [String(p.customer), p.upiId]));
-  const nameById = new Map(customers.map((c) => [c.id, c.name]));
+  const customerById = new Map(customers.map((c) => [c.id, c]));
   res.json(rows.map((r) => {
     const outgoing = String(r.from) === me;
     const peerId = String(outgoing ? r.to : r.from);
+    const peer = customerById.get(peerId);
     return {
-      id: r.id, outgoing, status: r.status, amountPaise: r.amountPaise, note: r.note,
-      splitGroup: r.splitGroup, at: r.createdAt, name: nameById.get(peerId) || 'PaySphere user', upiId: upiById.get(peerId) || '',
+      id: r.id,
+      outgoing,
+      status: r.status,
+      amountPaise: r.amountPaise,
+      note: r.note,
+      splitGroup: r.splitGroup,
+      at: r.createdAt,
+      name: peer?.name || 'PaySphere user',
+      upiId: upiById.get(peerId) || '',
+      isMerchant: Boolean(peer?.isMerchant),
+      verifiedMerchant: Boolean(peer?.isMerchant && peer?.merchantVerified),
+      mcc: peer?.merchantCode || null,
+      collectWarning: !outgoing && r.status === 'pending' ? 'You will PAY' : null,
     };
   }));
 });
@@ -208,28 +240,36 @@ more.post('/requests/:id/respond', allow('upi'), async (req, res) => {
   const requester = await UpiProfile.findOne({ customer: request.from });
   if (!requester?.links.length) throw new HttpError(409, "Requester's account is unavailable");
   const requestId = `request:${request.id}`;
+  const txnId = newTxnId();
   let payment;
   await mongoose.connection.transaction(async (session) => {
     const locked = await MoneyRequest.findOneAndUpdate(
       { _id: request.id, to: req.user.id, status: 'pending' }, { status: 'accepted' }, { session, new: true });
     if (!locked) throw new HttpError(409, 'This request was already answered');
     await assertDailyLimit(req.user.id, request.amountPaise, session);
-    await bankService.transfer({
-      fromId: accountId, toId: requester.links[0].account, amountPaise: request.amountPaise,
+    const { journal } = await bankService.transfer({
+      fromId: accountId, toId: requester.links[0].account, customerId: req.user.id, amountPaise: request.amountPaise,
       fromNote: `Request paid to ${requesterName}`, toNote: `Request received from ${actorName}`,
+      txnId, journalPurpose: 'BANK_TRANSFER',
     }, session);
     [payment] = await Payment.create([{
+      txnId, idempotencyKey: requestId, payerAccount: accountId, payeeAccount: requester.links[0].account,
       payer: req.user.id, payee: request.from, payerName: actorName, payeeName: requesterName,
       payerUpi: mine.upiId, payeeUpi: requester.upiId, amountPaise: request.amountPaise,
-      note: request.note, status: 'success', requestId,
+      note: request.note, state: PAYMENT_STATES.SUCCESS, status: 'success', requestId,
+      debitJournalId: journal.journalId, creditJournalId: journal.journalId,
     }], { session, ordered: true });
+    await recordPaymentEvent({ payment: payment._id, txnId, fromState: null, toState: PAYMENT_STATES.INITIATED, actorType: 'customer', actorId: req.user.id, session });
+    await recordPaymentEvent({ payment: payment._id, txnId, fromState: PAYMENT_STATES.INITIATED, toState: PAYMENT_STATES.DEBITED, actorType: 'system', session });
+    await recordPaymentEvent({ payment: payment._id, txnId, fromState: PAYMENT_STATES.DEBITED, toState: PAYMENT_STATES.CREDITED, actorType: 'system', session });
+    await recordPaymentEvent({ payment: payment._id, txnId, fromState: PAYMENT_STATES.CREDITED, toState: PAYMENT_STATES.SUCCESS, actorType: 'system', session });
     await Notification.create([{
       user: request.from, actor: req.user.id, type: 'request_update', title: 'Request paid', body: `${actorName} paid your request`, request: request.id,
     }, {
       user: request.from, actor: req.user.id, type: 'payment', title: 'Money received', body: `${actorName} sent you money`, payment: payment.id,
     }], { session, ordered: true });
   });
-  res.json({ status: 'accepted', paymentId: payment.id });
+  res.json({ status: 'accepted', paymentId: payment.id, txnId });
 });
 
 more.get('/notifications', allow('upi'), async (req, res) => {

@@ -92,14 +92,21 @@ upi.get('/me', allow('upi'), async (req, res) => {
 });
 
 upi.get('/merchants', allow('upi'), async (_req, res) => {
-  const merchants = await Customer.find({ isMerchant: true }).select('name merchantCategory merchantDescription').sort({ name: 1 }).limit(100);
+  const merchants = await Customer.find({ isMerchant: true }).select('name merchantCategory merchantDescription merchantCode merchantVerified').sort({ name: 1 }).limit(100);
   const ids = merchants.map((merchant) => merchant.id);
   const profiles = ids.length ? await UpiProfile.find({ customer: { $in: ids } }).select('customer upiId') : [];
   const upiById = new Map(profiles.map((profile) => [String(profile.customer), profile.upiId]));
   res.json(merchants
     .map((merchant) => {
       const upiId = upiById.get(merchant.id);
-      return upiId && { name: merchant.name, upiId, category: merchant.merchantCategory, description: merchant.merchantDescription };
+      return upiId && {
+        name: merchant.name,
+        upiId,
+        category: merchant.merchantCategory,
+        description: merchant.merchantDescription,
+        mcc: merchant.merchantCode || null,
+        verifiedMerchant: Boolean(merchant.merchantVerified),
+      };
     })
     .filter(Boolean));
 });

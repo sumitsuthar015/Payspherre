@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { api, useRun } from '../lib/ui.jsx';
-import PinInput from '../components/PinInput.jsx';
+import PinPad from '../components/PinPad.jsx';
 import { Logo } from '../components/Shell.jsx';
 
 // Shown whenever the app opens on a phone that is already signed in and has an app PIN
@@ -21,25 +21,31 @@ export default function LockScreen({ lockToken, onUnlock, onForgot, onSignOut })
     } finally { setBusy(false); }
   });
 
-  const change = (value) => {
-    setPin(value);
-    if (value.length === 4 && !busy) unlock(value);
-  };
-
   return (
-    <>
+    <div className="pay-screen">
       <div className="top"><b className="brand"><Logo /></b></div>
-      <div className="body lock-screen">
-        <h2>Enter your app PIN</h2>
-        <p className="muted">PaySphere is locked. Enter your 4-digit PIN to open it.</p>
-        <form className="stack" onSubmit={(e) => { e.preventDefault(); if (pin.length === 4) unlock(pin); }}>
-          <PinInput value={pin} onChange={change} autoFocus />
-          {error && <p className="error">{error}</p>}
-          <button disabled={busy || pin.length !== 4}>Unlock</button>
-        </form>
-        <button type="button" className="ghost" onClick={onForgot}>Forgot PIN? Log in with email OTP</button>
-        <button type="button" className="ghost" onClick={onSignOut}>Log out</button>
+      <div className="body">
+        <div className="pinpad-screen">
+          <PinPad
+            length={4}
+            value={pin}
+            onChange={setPin}
+            onSubmit={unlock}
+            autoSubmit
+            meta="App lock"
+            title="Enter your app PIN"
+            subtitle="PaySphere is locked. Enter your 4-digit PIN to open it."
+            error={error}
+            busy={busy}
+            extra={(
+              <div className="pinpad-links">
+                <button type="button" className="ghost" onClick={onForgot}>Forgot PIN? Use email OTP</button>
+                <button type="button" className="ghost" onClick={onSignOut}>Log out</button>
+              </div>
+            )}
+          />
+        </div>
       </div>
-    </>
+    </div>
   );
 }

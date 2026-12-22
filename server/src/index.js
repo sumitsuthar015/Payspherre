@@ -2,6 +2,7 @@ import mongoose from 'mongoose';
 import { createApp } from './app.js';
 import { redis } from './config/redis.js';
 import { runDueMandates } from './services/autopay.js';
+import { reconcilePendingPayments } from './services/reconciler.js';
 import { startRealtime } from './routes/realtime.js';
 
 for (const k of ['MONGO_URI', 'REDIS_URL', 'SESSION_SECRET']) {
@@ -21,8 +22,10 @@ await redis.connect();
 startRealtime();
 const app = createApp();
 const runAutoPay = () => runDueMandates().catch((error) => console.error('AutoPay scheduler failed:', error));
+const runReconcile = () => reconcilePendingPayments().catch((error) => console.error('Reconciliation job failed:', error));
 await runAutoPay();
-const autoPayTimer = setInterval(runAutoPay, 60_000);
+await runReconcile();
+const autoPayTimer = setInterval(() => { runAutoPay(); runReconcile(); }, 60_000);
 autoPayTimer.unref();
 const port = process.env.PORT || 4000;
 app.listen(port, () => console.log(`API on http://localhost:${port}`));

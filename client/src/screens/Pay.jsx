@@ -1,18 +1,49 @@
 import { ResultMark, CountUp } from '../components/Result.jsx';
 import { useEffect, useState } from 'react';
 import { api, rupees, useRun, formData, newRequestId } from '../lib/ui.jsx';
+import { paiseToInput } from '../lib/qr.js';
 import Icon from '../components/Icon.jsx';
+import PinPad from '../components/PinPad.jsx';
 import { initialsOf } from './Home.jsx';
 
+function PayeeBadges({ payee }) {
+  if (!payee) return null;
+  const isMerchant = payee.payeeType === 'MERCHANT';
+  return (
+    <div className="payee-badges center">
+      <span className={`badge-pill ${isMerchant ? 'merchant' : 'person'}`}>{payee.payeeType || 'PERSON'}</span>
+      {payee.mcc && <span className="badge-pill">MCC {payee.mcc}</span>}
+      {payee.verifiedMerchant && <span className="badge-pill verified">Verified merchant</span>}
+      <span className="badge-pill account">{payee.accountType || 'SAVINGS'}</span>
+      {payee.qrVerified === true && (
+        <span className={`badge-pill ${payee.qrMode === 'DYNAMIC' ? 'warn' : 'verified'}`}>
+          Signed {payee.qrMode} QR
+        </span>
+      )}
+      {payee.qrVerified === false && (
+        <span className="badge-pill warn">Unsigned QR</span>
+      )}
+    </div>
+  );
+}
+
 export default function Pay({ token, accounts, logout, close, scanned }) {
-  const [payee, setPayee] = useState(null);
-  const [amount, setAmount] = useState(scanned?.amount ?? '');
+  const initialVerified = scanned?.verified ? scanned : null;
+  const [payee, setPayee] = useState(initialVerified);
+  const [amount, setAmount] = useState(() => {
+    if (initialVerified?.amountPaise != null) return paiseToInput(initialVerified.amountPaise);
+    return scanned?.amount ?? '';
+  });
   const [order, setOrder] = useState(null);
+  const [pin, setPin] = useState('');
   const [done, setDone] = useState(null);
   const [busy, setBusy] = useState(false);
   const [scheduleMode, setScheduleMode] = useState(false);
+  const [scheduleOrder, setScheduleOrder] = useState(null);
   const [scheduled, setScheduled] = useState(null);
   const [error, run] = useRun(logout);
+
+  const amountLocked = Boolean(payee?.amountLocked || scanned?.amount);
 
   const minScheduleDate = () => {
     const d = new Date(Date.now() + 10 * 60_000);
@@ -20,9 +51,11 @@ export default function Pay({ token, accounts, logout, close, scanned }) {
     return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
   };
 
-  // A scanned QR skips the "enter number" screen
+  // A scanned QR skips the "enter number" screen (already verified via /upi/qr/verify)
   useEffect(() => {
-    if (scanned) run(async () => setPayee(await api('/upi/lookup', { token, body: { to: scanned.to } })));
+    if (scanned && !scanned.verified && scanned.to) {
+      run(async () => setPayee(await api('/upi/lookup', { token, body: { to: scanned.to } })));
+    }
   }, []);
   const find = (e) => {
     const body = formData(e);
@@ -31,114 +64,233 @@ export default function Pay({ token, accounts, logout, close, scanned }) {
   const review = (e) => {
     const { accountId, note } = formData(e);
     // One requestId per order, so retrying cannot pay twice
-    setOrder({ to: payee.upiId, accountId, note, amountPaise: Math.round(Number(amount) * 100), requestId: newRequestId() });
-  };
-  const confirm = (e) => {
-    const { pin } = formData(e);
-    run(async () => {
-      setBusy(true);
-      try { setDone(await api('/upi/pay', { token, body: { ...order, pin } })); }
-      finally { setBusy(false); }
+    setPin('');
+    setOrder({
+      to: payee.upiId,
+      accountId,
+      note,
+      amountPaise: Math.round(Number(amount) * 100),
+      requestId: newRequestId(),
+      ...(payee.qrRef && { qrRef: payee.qrRef }),
     });
   };
+  const confirm = (enteredPin) => {
+    run(async () => {
+      setBusy(true);
+      try {
+        const result = await api('/upi/pay', {
+          token,
+          headers: { 'Idempotency-Key': order.requestId },
+          body: { ...order, pin: enteredPin },
+        });
+        setDone(result);
+        try {
+          if (result.status === 'pending' && result.txnId) localStorage.setItem('ps-pending-txn', result.txnId);
+          else localStorage.removeItem('ps-pending-txn');
+        } catch { /* storage blocked */ }
+      } catch (e) {
+        setPin('');
+        throw e;
+      } finally {
+        setBusy(false);
+      }
+    });
+  };
+  const refreshStatus = () => run(async () => {
+    if (!done?.txnId) return;
+    setBusy(true);
+    try {
+      const latest = await api(`/upi/payments/${encodeURIComponent(done.txnId)}/verify`, { token, body: {} });
+      setDone(latest);
+      if (latest.status !== 'pending') {
+        try { localStorage.removeItem('ps-pending-txn'); } catch { /* ignore */ }
+      }
+    } finally {
+      setBusy(false);
+    }
+  });
 
-  const schedulePayment = (e) => {
+  const reviewSchedule = (e) => {
     const values = formData(e);
     run(async () => {
       const amountPaise = Math.round(Number(amount) * 100);
       const runAt = new Date(values.runAt);
       if (!Number.isSafeInteger(amountPaise) || amountPaise < 100 || amountPaise > 100_000_000) throw new Error('Enter a valid payment amount');
       if (runAt.getTime() < Date.now() + 60_000) throw new Error('Choose a future date and time');
+      setPin('');
+      setScheduleOrder({
+        to: payee.upiId, accountId: values.accountId, amountPaise,
+        note: values.note, runAt: runAt.toISOString(),
+      });
+    });
+  };
+  const confirmSchedule = (enteredPin) => {
+    run(async () => {
       setBusy(true);
       try {
-        setScheduled(await api('/upi/scheduled-payments', { token, body: {
-          to: payee.upiId, accountId: values.accountId, amountPaise,
-          note: values.note, runAt: runAt.toISOString(), pin: values.pin,
-        } }));
+        setScheduled(await api('/upi/scheduled-payments', {
+          token, body: { ...scheduleOrder, pin: enteredPin },
+        }));
+        setScheduleOrder(null);
+      } catch (e) {
+        setPin('');
+        throw e;
       } finally { setBusy(false); }
     });
   };
 
-  const back = order ? () => setOrder(null) : close;
+  const back = scheduleOrder ? () => { setScheduleOrder(null); setPin(''); } : order ? () => setOrder(null) : close;
 
   return (
     <div className="pay-screen">
       <div className="pay-top">
-        <button className="round" aria-label="Back" disabled={busy} onClick={scheduleMode ? () => setScheduleMode(false) : done || scheduled ? close : back}><Icon name="back" /></button>
+        <button className="round" aria-label="Back" disabled={busy} onClick={done || scheduled ? close : scheduleOrder ? back : scheduleMode ? () => setScheduleMode(false) : back}><Icon name="back" /></button>
         <b>{scheduleMode ? 'Schedule payment' : 'Send money'}</b>
         <i className="bubble ok"><Icon name="check" /></i>
       </div>
-    <div className="body">
-      {scheduled ? (
-        <div className="card center">
-          <ResultMark ok /><h2>Payment scheduled</h2>
-          <p className="balance">{rupees(Math.round(Number(amount) * 100))}</p>
-          <p>To {payee.name}</p><p className="muted">{new Date(scheduled.runAt).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })}</p>
-          <p className="notice">The demo payment will be attempted at the scheduled time. You can cancel it in Profile.</p>
-          <button onClick={close}>Done</button>
-        </div>
-      ) : done ? (
-        <div className="card center">
-          <ResultMark ok={done.status === 'success'} />
-          <h2>Payment {done.status === 'success' ? 'successful' : 'failed'}</h2>
-          <CountUp paise={done.amountPaise} />
-          <p>To {done.payeeName}</p>
-          {done.reason && <p className="error">{done.reason}</p>}
-          <button onClick={close}>Done</button>
-        </div>
-      ) : !payee ? (
-        <form className="card" onSubmit={find}>
-          <h2>Send money</h2>
-          <input name="to" placeholder="Mobile number or UPI ID" required />
-          <button>Continue</button>
-        </form>
-      ) : !order && scheduleMode ? (
-        <form className="card stack schedule-form" onSubmit={schedulePayment}>
-          <h2>Schedule payment to {payee.name}</h2><p className="mono">{payee.upiId}</p>
-          <label>Amount (₹)<input type="number" min="1" max="100000" step="0.01" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} required readOnly={Boolean(scanned?.amount)} /></label>
-          <label>Date and time<input name="runAt" type="datetime-local" min={minScheduleDate()} required /></label>
-          <label>Note<input name="note" maxLength="80" placeholder="Optional" /></label>
-          <label>Pay from<select name="accountId" defaultValue={accounts[0].id}>{accounts.map((a) => <option key={a.id} value={a.id}>{a.bankName} ···· {a.last4}</option>)}</select></label>
-          <label>UPI PIN<input name="pin" type="password" inputMode="numeric" pattern="\d{6}" placeholder="Confirm scheduled payment" required /></label>
-          <p className="muted">Your demo account will be debited only if it has enough balance at that time. Cancel from Profile before it runs.</p>
-          <button disabled={busy}>{busy ? 'Scheduling…' : `Schedule ${Number(amount) > 0 ? rupees(Math.round(Number(amount) * 100)) : 'payment'}`}</button>
-          <button type="button" className="ghost" onClick={() => setScheduleMode(false)}>Back to pay now</button>
-        </form>
-      ) : !order ? (
-        <form className="amount-form" onSubmit={review}>
-          <i className="payee-icon">{initialsOf(payee.name)}</i>
-          <h2>Paying {payee.name}</h2>
-          <p className="mono">{payee.upiId}</p>
-          <label className="amount-line">₹
-            <input type="number" min="1" max="100000" step="0.01" placeholder="0" value={amount}
-              style={{ width: `${Math.max(1, amount.length) + 0.5}ch` }} onChange={(e) => setAmount(e.target.value)} required autoFocus readOnly={Boolean(scanned?.amount)} />
-          </label>
-          <div className="row mid">
-            {[100, 200, 500].map((n) => <button type="button" key={n} className="chip" onClick={() => setAmount(String(Number(amount) + n))}>+₹{n}</button>)}
+      <div className="body">
+        {scheduled ? (
+          <div className="card center">
+            <ResultMark ok /><h2>Payment scheduled</h2>
+            <p className="balance">{rupees(Math.round(Number(amount) * 100))}</p>
+            <p>To {payee.name}</p><p className="muted">{new Date(scheduled.runAt).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })}</p>
+            <p className="notice">The demo payment will be attempted at the scheduled time. You can cancel it in Profile.</p>
+            <button onClick={close}>Done</button>
           </div>
-          <input className="note" name="note" maxLength={60} placeholder="Add a note (optional)" />
-          <div className="pay-bottom">
-            <button type="button" className="ghost" onClick={() => setScheduleMode(true)}>Schedule payment</button>
-            <label className="account-pick">
-              <i className="bubble"><Icon name="bank" /></i>
-              <select name="accountId" defaultValue={accounts[0].id}>
-                {accounts.map((a) => <option key={a.id} value={a.id}>{a.bankName} •••• {a.last4}</option>)}
-              </select>
+        ) : done ? (
+          <div className="card center">
+            {done.status === 'pending' ? (
+              <div className="result pending"><div className="mark warn" aria-hidden="true">…</div></div>
+            ) : done.status === 'reversed' ? (
+              <div className="result reversed"><div className="mark info" aria-hidden="true">↺</div></div>
+            ) : (
+              <ResultMark ok={done.status === 'success'} />
+            )}
+            <h2>
+              {done.status === 'success' ? 'Payment successful'
+                : done.status === 'pending' ? 'Payment pending'
+                  : done.status === 'reversed' ? 'Payment reversed'
+                    : 'Payment failed'}
+            </h2>
+            <CountUp paise={done.amountPaise} />
+            <p>To {done.payeeName}</p>
+            {done.txnId && <small className="mono muted">{done.txnId} · {done.state}</small>}
+            {done.status === 'pending' && (
+              <p className="notice">Do not pay again. The server is verifying this transaction.</p>
+            )}
+            {done.riskFlags?.length > 0 && (
+              <p className="spoof-alert" role="status">
+                Flagged for safety review: {done.riskFlags.join(', ').replaceAll('_', ' ')}.
+              </p>
+            )}
+            {done.reason && <p className={done.status === 'pending' ? 'muted' : 'error'}>{done.reason}</p>}
+            {done.status === 'pending' && (
+              <button type="button" disabled={busy} onClick={refreshStatus}>
+                {busy ? 'Checking…' : 'Check status'}
+              </button>
+            )}
+            <button onClick={close}>Done</button>
+          </div>
+        ) : !payee ? (
+          <form className="card" onSubmit={find}>
+            <h2>Send money</h2>
+            <input name="to" placeholder="Mobile number or UPI ID" required />
+            <button>Continue</button>
+          </form>
+        ) : !order && scheduleOrder ? (
+          <div className="pinpad-screen">
+            <PinPad
+              length={6}
+              value={pin}
+              onChange={setPin}
+              onSubmit={confirmSchedule}
+              meta={(() => {
+                const acct = accounts.find((a) => a.id === scheduleOrder.accountId);
+                return acct ? `${acct.bankName} •••• ${acct.last4}` : 'Scheduled payment';
+              })()}
+              amount={rupees(scheduleOrder.amountPaise)}
+              title="Enter UPI PIN"
+              subtitle={`Schedule to ${payee.name} · ${new Date(scheduleOrder.runAt).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })}`}
+              error={error}
+              busy={busy}
+            />
+          </div>
+        ) : !order && scheduleMode ? (
+          <form className="card stack schedule-form" onSubmit={reviewSchedule}>
+            <h2>Schedule payment to {payee.name}</h2><p className="mono">{payee.upiId}</p>
+            <PayeeBadges payee={payee} />
+            <label>Amount (₹)<input type="number" min="1" max="100000" step="0.01" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} required readOnly={amountLocked} /></label>
+            <label>Date and time<input name="runAt" type="datetime-local" min={minScheduleDate()} required /></label>
+            <label>Note<input name="note" maxLength="80" placeholder="Optional" /></label>
+            <label>Pay from<select name="accountId" defaultValue={accounts[0].id}>{accounts.map((a) => <option key={a.id} value={a.id}>{a.bankName} ···· {a.last4}</option>)}</select></label>
+            <p className="muted">Your demo account will be debited only if it has enough balance at that time. Cancel from Profile before it runs.</p>
+            <button disabled={busy}>Continue to UPI PIN</button>
+            <button type="button" className="ghost" onClick={() => setScheduleMode(false)}>Back to pay now</button>
+          </form>
+        ) : !order ? (
+          <form className="amount-form" onSubmit={review}>
+            <i className="payee-icon">{initialsOf(payee.name)}</i>
+            <h2>Paying {payee.name}</h2>
+            <p className="mono">{payee.upiId}</p>
+            <PayeeBadges payee={payee} />
+            {payee.spoofedFields?.length > 0 && (
+              <p className="spoof-alert" role="alert">
+                QR text claimed a different {payee.spoofedFields.join(' & ')} ({[payee.claimedName, payee.claimedMcc && `MCC ${payee.claimedMcc}`].filter(Boolean).join(', ')}). Showing verified bank details above.
+              </p>
+            )}
+            {payee.blockedByMe && (
+              <p className="error spoof-alert danger" role="alert">
+                You have blocked this payee. Unblock them in Profile → Blocked payees to pay.
+              </p>
+            )}
+            {!payee.blockedByMe && payee.isFirstTimePayee && (
+              <p className="first-time-alert" role="status">
+                First payment to this payee. Verify their name and UPI ID before sending.
+              </p>
+            )}
+            <label className="amount-line">₹
+              <input type="number" min="1" max="100000" step="0.01" placeholder="0" value={amount}
+                style={{ width: `${Math.max(1, amount.length) + 0.5}ch` }} onChange={(e) => setAmount(e.target.value)} required autoFocus readOnly={amountLocked} />
             </label>
-            <button className="pay-button">Pay{Number(amount) > 0 && ` ₹${Number(amount).toLocaleString('en-IN')}`}</button>
-            <small>Demo payment • protected by your UPI PIN</small>
+            {!amountLocked && (
+              <div className="row mid">
+                {[100, 200, 500].map((n) => <button type="button" key={n} className="chip" onClick={() => setAmount(String(Number(amount) + n))}>+₹{n}</button>)}
+              </div>
+            )}
+            <input className="note" name="note" maxLength={60} placeholder="Add a note (optional)" />
+            <div className="pay-bottom">
+              <button type="button" className="ghost" onClick={() => setScheduleMode(true)}>Schedule payment</button>
+              <label className="account-pick">
+                <i className="bubble"><Icon name="bank" /></i>
+                <select name="accountId" defaultValue={accounts[0].id}>
+                  {accounts.map((a) => <option key={a.id} value={a.id}>{a.bankName} •••• {a.last4}</option>)}
+                </select>
+              </label>
+              <button className="pay-button" disabled={payee.blockedByMe}>Pay{Number(amount) > 0 && ` ₹${Number(amount).toLocaleString('en-IN')}`}</button>
+              <small>Demo payment • protected by your UPI PIN</small>
+            </div>
+          </form>
+        ) : (
+          <div className="pinpad-screen">
+            <PinPad
+              length={6}
+              value={pin}
+              onChange={setPin}
+              onSubmit={confirm}
+              meta={(() => {
+                const acct = accounts.find((a) => a.id === order.accountId);
+                return acct ? `${acct.bankName} •••• ${acct.last4}` : 'UPI payment';
+              })()}
+              amount={rupees(order.amountPaise)}
+              title="Enter UPI PIN"
+              subtitle={`Paying ${payee.name} (${payee.upiId})`}
+              error={error}
+              busy={busy}
+            />
           </div>
-        </form>
-      ) : (
-        <form className="card center" onSubmit={confirm}>
-          <h2>Enter UPI PIN</h2>
-          <p>{rupees(order.amountPaise)} to {payee.name}</p>
-          <input name="pin" type="password" inputMode="numeric" pattern="\d{6}" placeholder="6-digit PIN" required autoFocus />
-          <button disabled={busy}>{busy ? 'Paying…' : 'Confirm payment'}</button>
-        </form>
-      )}
-      {error && <p className="error">{error}</p>}
-    </div>
+        )}
+        {error && !order && !scheduleOrder && <p className="error">{error}</p>}
+      </div>
     </div>
   );
 }

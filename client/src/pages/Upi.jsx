@@ -15,6 +15,7 @@ import History from '../screens/History.jsx';
 import Home, { initialsOf } from '../screens/Home.jsx';
 import Icon from '../components/Icon.jsx';
 import Sheet from '../components/Sheet.jsx';
+import PinPad from '../components/PinPad.jsx';
 import Money from '../screens/Money.jsx';
 import { useSettings } from '../lib/settings.jsx';
 import { Sidebar, Logo } from '../components/Shell.jsx';
@@ -41,7 +42,10 @@ export default function Upi() {
 
   const keepLock = useCallback((value) => { write('local', 'upi-lock', value); setLockToken(value); }, []);
   const lock = useCallback(() => { write('session', 'upi', null); setToken(null); }, []);
-  const signOut = useCallback(() => { write('session', 'upi', null); keepLock(null); setToken(null); setForgot(false); setOfferPin(false); }, [keepLock]);
+  const signOut = useCallback(() => {
+    try { localStorage.removeItem('ps-pending-txn'); } catch { /* ignore */ }
+    write('session', 'upi', null); keepLock(null); setToken(null); setForgot(false); setOfferPin(false);
+  }, [keepLock]);
   // An expired session only locks the app when there is a PIN; otherwise the person must log in again
   const expired = useCallback(() => (lockToken ? lock() : signOut()), [lockToken, lock, signOut]);
 
@@ -167,9 +171,35 @@ function App({ token, logout, signOut, lockApp, pinOn, onPinSet, onPinRemoved, n
   const [scanned, setScanned] = useState(null);
   const [money, setMoney] = useState(null);
   const [qrOpen, setQrOpen] = useState(false);
+  const [pendingBanner, setPendingBanner] = useState(null);
+  const [checkingPending, setCheckingPending] = useState(false);
   useRipple();
   const [error, run] = useRun(logout);
   useEffect(() => { deviceAlertsRef.current = deviceAlerts; }, [deviceAlerts]);
+
+  const checkPendingTxn = useCallback(async (txnId) => {
+    if (!txnId) return;
+    setCheckingPending(true);
+    try {
+      const latest = await api(`/upi/payments/${encodeURIComponent(txnId)}/verify`, { token, body: {} });
+      setPendingBanner(latest);
+      if (latest.status !== 'pending') {
+        try { localStorage.removeItem('ps-pending-txn'); } catch { /* ignore */ }
+      }
+    } catch (e) {
+      if (e.status === 404) {
+        try { localStorage.removeItem('ps-pending-txn'); } catch { /* ignore */ }
+      }
+    } finally {
+      setCheckingPending(false);
+    }
+  }, [token]);
+
+  useEffect(() => {
+    let saved = null;
+    try { saved = localStorage.getItem('ps-pending-txn'); } catch { /* ignore */ }
+    if (saved) checkPendingTxn(saved);
+  }, [checkPendingTxn]);
   const load = useCallback(async () => {
     const [profile, rows, contacts, alerts, shops] = await Promise.all([
       api('/upi/me', { token }), api('/upi/history', { token }), api('/upi/people', { token }), api('/upi/notifications', { token }), api('/upi/merchants', { token }),
@@ -212,7 +242,7 @@ function App({ token, logout, signOut, lockApp, pinOn, onPinSet, onPinRemoved, n
                 const options = { body: event.body || 'You have a new PaySphere update.', icon: '/paysphere-192.png', tag: event.id };
                 navigator.serviceWorker?.getRegistration().then((registration) => registration
                   ? registration.showNotification(event.title || 'PaySphere', options)
-                  : new Notification(event.title || 'PaySphere', options)).catch(() => {});
+                  : new Notification(event.title || 'PaySphere', options)).catch(() => { });
               }
               try { await load(); } catch { /* keep the live stream open; normal API actions show their own errors */ }
             }
@@ -248,8 +278,8 @@ function App({ token, logout, signOut, lockApp, pinOn, onPinSet, onPinRemoved, n
   };
   const pageName = money || transfer || chatWith || bill || paying || scanning ? null
     : sending ? 'Send Money' : billsOpen ? 'Bills & Recharges'
-    : tab === 'history' ? 'Activity' : tab === 'rewards' ? 'Rewards'
-    : tab === 'profile' ? (section === 'accounts' ? 'Bank Accounts' : 'Settings') : 'Overview';
+      : tab === 'history' ? 'Activity' : tab === 'rewards' ? 'Rewards'
+        : tab === 'profile' ? (section === 'accounts' ? 'Bank Accounts' : 'Settings') : 'Overview';
   useEffect(() => { if (pageName) onPage(pageName); });
 
   if (!me) return <><Brand /><div className="body">{error ? <p className="error">{error}</p> : <div className="skeleton" aria-label="Loading"><i /><i /><i /></div>}<button className="ghost" onClick={signOut}>Log out</button></div></>;
@@ -286,7 +316,7 @@ function App({ token, logout, signOut, lockApp, pinOn, onPinSet, onPinRemoved, n
       onScan={() => setScanning(true)} onTransfer={setTransfer} />;
   }
   if (scanning) {
-    return <Scan me={me} history={history} close={() => setScanning(false)}
+    return <Scan token={token} logout={logout} me={me} history={history} close={() => setScanning(false)}
       onResult={(result) => { setScanned(result); setScanning(false); setPaying(true); }} />;
   }
   if (paying) {
@@ -303,20 +333,54 @@ function App({ token, logout, signOut, lockApp, pinOn, onPinSet, onPinRemoved, n
     <>
       <Brand initials={initials} notifications={notifications} onNotifications={readNotifications} onProfile={openProfile} />
       <div className="body">
+        {pendingBanner && (
+          <div className="card pending-reopen-banner" role="status">
+            <div>
+              <b>
+                {pendingBanner.status === 'pending' ? 'Payment still pending'
+                  : pendingBanner.status === 'success' ? 'Previous payment confirmed'
+                    : pendingBanner.status === 'reversed' ? 'Previous payment reversed'
+                      : 'Previous payment failed'}
+              </b>
+              <p className="muted mono">
+                {pendingBanner.txnId} · {rupees(pendingBanner.amountPaise)} · {pendingBanner.state}
+              </p>
+              {pendingBanner.reason && <small className="muted">{pendingBanner.reason}</small>}
+            </div>
+            <div className="row start">
+              {pendingBanner.status === 'pending' && (
+                <button type="button" className="chip on" disabled={checkingPending} onClick={() => checkPendingTxn(pendingBanner.txnId)}>
+                  {checkingPending ? 'Checking…' : 'Check status'}
+                </button>
+              )}
+              <button
+                type="button"
+                className="chip"
+                onClick={() => {
+                  try { localStorage.removeItem('ps-pending-txn'); } catch { /* ignore */ }
+                  setPendingBanner(null);
+                  run(load);
+                }}
+              >
+                Dismiss
+              </button>
+            </div>
+          </div>
+        )}
         {tab === 'home' && (
-          <Home name={me.name} onRewards={() => go('rewards')} onMyQr={() => setQrOpen(true)} upiId={me.upiId} account={linked[0]} history={history} people={people.slice(0, 4)} merchants={merchants} onTransfer={setTransfer}
+          <Home token={token} logout={logout} name={me.name} onRewards={() => go('rewards')} onMyQr={() => setQrOpen(true)} upiId={me.upiId} account={linked[0]} history={history} people={people.slice(0, 4)} merchants={merchants} onTransfer={setTransfer}
             onBalance={() => setBalanceFor(linked[0])} onScan={() => setScanning(true)}
             onSend={() => setSending(true)} onBill={openBill}
             onAllBills={() => setBillsOpen(true)} onAllPeople={() => setSending(true)} onHistory={() => go('history')}
             onPerson={setPerson} onMoney={setMoney} onMerchantPay={payPerson} />
         )}
-        {tab === 'history' && <><PageHead title="Activity" sub="Find payments, recharges, and money you’ve received." /><History rows={history} /></>}
+        {tab === 'history' && <><PageHead title="Activity" sub="Find payments, recharges, and money you’ve received." /><History rows={history} token={token} accounts={linked} isMerchant={Boolean(me.merchant)} logout={logout} onChanged={() => run(load)} /></>}
         {tab === 'rewards' && <PageHead title="Rewards" sub="Explore offers and keep track of the ones you save." />}
         {tab === 'rewards' && <Rewards token={token} account={linked[0]} logout={logout} onBill={openBill} />}
         {tab === 'profile' && <PageHead title={section === 'accounts' ? 'Bank Accounts' : 'Your profile'} sub={section === 'accounts' ? 'Manage the accounts used for your payments.' : 'Make PaySphere work the way you like.'} />}
         {tab === 'profile' && (
           <Profile me={me} accounts={linked} onAdd={() => setLinking(true)} onBalance={setBalanceFor}
-            onPrimary={makePrimary} onStatement={setStatementFor} logout={logout} token={token} signOut={signOut} lockApp={lockApp} pinOn={pinOn} onPinSet={onPinSet} onPinRemoved={onPinRemoved} section={section} />
+            onPrimary={makePrimary} onStatement={setStatementFor} onRefresh={() => run(load)} logout={logout} token={token} signOut={signOut} lockApp={lockApp} pinOn={pinOn} onPinSet={onPinSet} onPinRemoved={onPinRemoved} section={section} />
         )}
         {error && <p className="error">{error}</p>}
       </div>
@@ -329,7 +393,7 @@ function App({ token, logout, signOut, lockApp, pinOn, onPinSet, onPinRemoved, n
       )}
       {statementFor && <Statement token={token} account={statementFor} logout={logout} close={() => setStatementFor(null)} />}
       {balanceFor && <Balance token={token} account={balanceFor} logout={logout} close={() => setBalanceFor(null)} />}
-      {qrOpen && <Sheet title="My QR code" close={() => setQrOpen(false)}><MyQr upiId={me.upiId} name={me.name} /></Sheet>}
+      {qrOpen && <Sheet title="My QR code" close={() => setQrOpen(false)}><MyQr token={token} logout={logout} upiId={me.upiId} name={me.name} /></Sheet>}
       <nav className="dock">
         {[['home', 'home', 'Home'], ['history', 'activity', 'Activity']].map(([t, icon, label]) => (
           <button key={t} className={tab === t ? 'on' : ''} onClick={() => go(t)}><Icon name={icon} />{label}</button>
@@ -344,29 +408,92 @@ function App({ token, logout, signOut, lockApp, pinOn, onPinSet, onPinRemoved, n
 }
 
 function Link({ token, accounts, logout, signOut, cancel, done }) {
+  const [step, setStep] = useState('card'); // card | pin | confirm
+  const [card, setCard] = useState(null);
+  const [firstPin, setFirstPin] = useState('');
+  const [pin, setPin] = useState('');
+  const [localError, setLocalError] = useState('');
+  const [busy, setBusy] = useState(false);
   const [error, run] = useRun(logout);
-  const submit = (e) => {
-    const { confirmPin, ...body } = formData(e);
+
+  const next = (e) => {
+    setLocalError('');
+    setCard(formData(e));
+    setPin('');
+    setStep('pin');
+  };
+
+  const handlePin = (entered) => {
+    setLocalError('');
+    if (step === 'pin') {
+      setFirstPin(entered);
+      setPin('');
+      setStep('confirm');
+      return;
+    }
+    if (entered !== firstPin) {
+      setLocalError('PINs do not match. Try again.');
+      setFirstPin('');
+      setPin('');
+      setStep('pin');
+      return;
+    }
     run(async () => {
-      if (body.pin !== confirmPin) throw new Error('PINs do not match');
-      await api('/upi/link', { token, body });
-      await done();
+      setBusy(true);
+      try {
+        await api('/upi/link', { token, body: { ...card, pin: entered } });
+        await done();
+      } catch (e) {
+        setPin('');
+        throw e;
+      } finally {
+        setBusy(false);
+      }
     });
   };
+
+  const acct = card ? accounts.find((a) => a.id === card.accountId) : null;
+
+  if (step !== 'card') {
+    return (
+      <div className="pay-screen">
+        <div className="pay-top">
+          <button className="round" aria-label="Back" disabled={busy} onClick={() => { setStep(step === 'confirm' ? 'pin' : 'card'); setPin(''); setLocalError(''); }}><Icon name="back" /></button>
+          <b>Link bank account</b>
+          <i className="bubble ok"><Icon name="check" /></i>
+        </div>
+        <div className="body">
+          <div className="pinpad-screen">
+            <PinPad
+              key={step}
+              length={6}
+              value={pin}
+              onChange={(v) => { setLocalError(''); setPin(v); }}
+              onSubmit={handlePin}
+              meta={acct ? `${acct.bankName} •••• ${acct.last4}` : (step === 'pin' ? 'Step 1 of 2' : 'Step 2 of 2')}
+              title={step === 'pin' ? 'Set 6-digit UPI PIN' : 'Confirm UPI PIN'}
+              subtitle={step === 'pin' ? 'Create a 6-digit PIN for this linked account.' : 'Enter the same 6-digit PIN again.'}
+              error={localError || error}
+              busy={busy}
+            />
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="body">
-      <form className="card" onSubmit={submit}>
+      <form className="card" onSubmit={next}>
         <h2>Link your bank account</h2>
         {accounts.length === 0 && <p className="error">Open an account at the demo bank first.</p>}
-        <select name="accountId" required>
+        <select name="accountId" required defaultValue={card?.accountId || accounts[0]?.id}>
           {accounts.map((a) => <option key={a.id} value={a.id}>{a.bankName} •••• {a.last4}</option>)}
         </select>
-        <input name="last6" inputMode="numeric" pattern="\d{6}" placeholder="Last 6 digits of debit card" required />
-        <input name="expiry" pattern="\d{2}/\d{2}" placeholder="Expiry MM/YY" required />
-        <input name="pin" type="password" inputMode="numeric" pattern="\d{6}" placeholder="Set 6-digit UPI PIN" required />
-        <input name="confirmPin" type="password" inputMode="numeric" pattern="\d{6}" placeholder="Confirm UPI PIN" required />
+        <input name="last6" inputMode="numeric" pattern="\d{6}" defaultValue={card?.last6 || ''} placeholder="Last 6 digits of debit card" required />
+        <input name="expiry" pattern="\d{2}/\d{2}" defaultValue={card?.expiry || ''} placeholder="Expiry MM/YY" required />
         {error && <p className="error">{error}</p>}
-        <button disabled={accounts.length === 0}>Link account</button>
+        <button disabled={accounts.length === 0}>Continue to set UPI PIN</button>
         {cancel && <button type="button" className="ghost" onClick={cancel}>Cancel</button>}
         <button type="button" className="ghost" onClick={signOut}>Log out</button>
       </form>
@@ -376,22 +503,32 @@ function Link({ token, accounts, logout, signOut, cancel, done }) {
 
 function Balance({ token, account, logout, close }) {
   const [balance, setBalance] = useState(null);
+  const [pin, setPin] = useState('');
+  const [busy, setBusy] = useState(false);
   const [error, run] = useRun(logout);
-  const submit = (e) => {
-    const { pin } = formData(e);
-    run(async () => setBalance((await api('/upi/balance', { token, body: { accountId: account.id, pin } })).balancePaise));
+  const submit = (enteredPin) => {
+    run(async () => {
+      setBusy(true);
+      try { setBalance((await api('/upi/balance', { token, body: { accountId: account.id, pin: enteredPin } })).balancePaise); }
+      catch (e) { setPin(''); throw e; }
+      finally { setBusy(false); }
+    });
   };
   return (
     <Sheet title={`${account.bankName} •••• ${account.last4}`} close={close}>
-      <form className="stack" onSubmit={submit}>
-        {balance === null ? (
-          <>
-            <input name="pin" type="password" inputMode="numeric" pattern="\d{6}" placeholder="Enter UPI PIN" required autoFocus />
-            {error && <p className="error">{error}</p>}
-            <button>Check balance</button>
-          </>
-        ) : <p className="balance center">{rupees(balance)}</p>}
-      </form>
+      {balance === null ? (
+        <PinPad
+          compact
+          length={6}
+          value={pin}
+          onChange={setPin}
+          onSubmit={submit}
+          title="Enter UPI PIN"
+          subtitle="Verify to check your available balance."
+          error={error}
+          busy={busy}
+        />
+      ) : <p className="balance center">{rupees(balance)}</p>}
     </Sheet>
   );
 }

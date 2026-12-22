@@ -1,0 +1,449 @@
+import { Router } from 'express';
+import { randomBytes } from 'node:crypto';
+import mongoose from 'mongoose';
+import {
+  Account,
+  AdjustmentRequest,
+  AuditLog,
+  Customer,
+  Dispute,
+  JournalEntry,
+  Payment,
+  PaymentEvent,
+  ReconciliationRun,
+  Refund,
+} from '../models/index.js';
+import { allow, str, HttpError } from '../middleware/auth.js';
+import { isValidPaise } from '../utils/lib.js';
+import { advanceClockDays, advanceClockMs, getClockState, now as clockNow, resetClock } from '../utils/clock.js';
+import { istMidnight } from '../utils/schedule.js';
+import { computeLedgerBalanceReport } from '../services/ledger.js';
+import { reconcilePendingPayments } from '../services/reconciler.js';
+import { getSimulatorState, isSimulatorEnabled, resetSimulator, setSimulatorState } from '../services/simulator.js';
+import * as bankService from '../services/bankService.js';
+
+export const adminOps = Router();
+
+const makeAdjustmentId = () => `ADJ-${randomBytes(4).toString('hex').toUpperCase()}`;
+const ALLOWED_DISPUTE_RESOLUTION = ['UNDER_REVIEW', 'RESOLVED', 'REJECTED'];
+
+async function audit(actor, action, entityType, entityId, summary, details, session) {
+  const row = new AuditLog({ actor, action, entityType, entityId: String(entityId), summary, details });
+  if (session) await row.save({ session });
+  else await row.save();
+}
+
+// Escape user input before building a case-insensitive Mongo regex
+const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+// ---------- Transaction Search & Full Timeline ----------
+adminOps.get('/transactions', allow('employee', 'manager'), async (req, res) => {
+  const filter = {};
+  const q = typeof req.query.q === 'string' ? req.query.q.trim().slice(0, 80) : '';
+  if (q) {
+    const rx = new RegExp(escapeRegex(q), 'i');
+    filter.$or = [{ txnId: rx }, { payerName: rx }, { payeeName: rx }, { payerUpi: rx }, { payeeUpi: rx }];
+  }
+  const state = typeof req.query.state === 'string' ? req.query.state.trim().toUpperCase() : '';
+  if (state) filter.state = state;
+  if (req.query.escalated === 'true') filter.escalated = true;
+  if (req.query.flagged === 'true') filter['riskFlags.0'] = { $exists: true };
+
+  const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 50));
+  const rows = await Payment.find(filter).sort({ createdAt: -1 }).limit(limit);
+  res.json(rows.map((p) => ({
+    id: p.id,
+    txnId: p.txnId || `PS-${p.id.toUpperCase()}`,
+    payerName: p.payerName,
+    payeeName: p.payeeName,
+    payerUpi: p.payerUpi || '',
+    payeeUpi: p.payeeUpi || '',
+    amountPaise: p.amountPaise,
+    refundedPaise: p.refundedPaise || 0,
+    state: p.state,
+    status: p.status,
+    reason: p.reason || null,
+    isMerchantPayment: Boolean(p.isMerchantPayment),
+    mcc: p.mcc || null,
+    qrRef: p.qrRef || null,
+    riskFlags: p.riskFlags || [],
+    riskScore: p.riskScore || 0,
+    escalated: Boolean(p.escalated),
+    creditAttempts: p.creditAttempts || 0,
+    reversalAttempts: p.reversalAttempts || 0,
+    reversalDueAt: p.reversalDueAt || null,
+    compensationPaidPaise: p.compensationPaidPaise || 0,
+    createdAt: p.createdAt,
+  })));
+});
+
+adminOps.get('/transactions/:txnId', allow('employee', 'manager'), async (req, res) => {
+  const ref = str(req.params.txnId, 'txnId');
+  const payment = (await Payment.findOne({ txnId: ref }))
+    || (mongoose.isValidObjectId(ref) ? await Payment.findById(ref) : null);
+  if (!payment) throw new HttpError(404, 'Transaction not found');
+  const canonicalTxn = payment.txnId || `PS-${payment.id.toUpperCase()}`;
+  const compPrefix = new RegExp(`^COMP-${escapeRegex(canonicalTxn)}-`);
+  const [events, journals, disputes, refunds] = await Promise.all([
+    PaymentEvent.find({ txnId: canonicalTxn }).sort({ createdAt: 1 }),
+    JournalEntry.find({ $or: [{ txnId: canonicalTxn }, { txnId: compPrefix }] }).sort({ createdAt: 1 }),
+    Dispute.find({ txnId: canonicalTxn }).sort({ createdAt: -1 }),
+    Refund.find({ txnId: canonicalTxn }).sort({ createdAt: -1 }),
+  ]);
+  res.json({
+    payment: {
+      id: payment.id,
+      txnId: canonicalTxn,
+      idempotencyKey: payment.idempotencyKey || payment.requestId,
+      payerName: payment.payerName,
+      payeeName: payment.payeeName,
+      payerUpi: payment.payerUpi || '',
+      payeeUpi: payment.payeeUpi || '',
+      amountPaise: payment.amountPaise,
+      refundedPaise: payment.refundedPaise || 0,
+      state: payment.state,
+      status: payment.status,
+      reason: payment.reason || null,
+      isMerchantPayment: Boolean(payment.isMerchantPayment),
+      mcc: payment.mcc || null,
+      qrRef: payment.qrRef || null,
+      riskFlags: payment.riskFlags || [],
+      riskScore: payment.riskScore || 0,
+      escalated: Boolean(payment.escalated),
+      creditAttempts: payment.creditAttempts || 0,
+      reversalAttempts: payment.reversalAttempts || 0,
+      reversalDueAt: payment.reversalDueAt || null,
+      compensationPaidPaise: payment.compensationPaidPaise || 0,
+      createdAt: payment.createdAt,
+    },
+    events: events.map((ev) => ({
+      fromState: ev.fromState,
+      toState: ev.toState,
+      actorType: ev.actorType,
+      actorId: ev.actorId || null,
+      reason: ev.reason || null,
+      at: ev.createdAt,
+    })),
+    journals: journals.map((j) => ({
+      journalId: j.journalId,
+      txnId: j.txnId,
+      purpose: j.purpose,
+      note: j.note || '',
+      lines: j.lines,
+      at: j.createdAt,
+    })),
+    disputes: disputes.map((d) => ({
+      ticketId: d.ticketId,
+      type: d.type,
+      status: d.status,
+      recipientConsent: d.recipientConsent,
+      amountPaise: d.amountPaise,
+      reason: d.reason,
+      returnTxnId: d.returnTxnId || null,
+      resolutionNote: d.resolutionNote || null,
+      createdAt: d.createdAt,
+    })),
+    refunds: refunds.map((r) => ({
+      refundId: r.refundId,
+      amountPaise: r.amountPaise,
+      reason: r.reason,
+      status: r.status,
+      journalId: r.journalId,
+      at: r.createdAt,
+    })),
+  });
+});
+
+// ---------- Dispute & Fraud Review Queue ----------
+adminOps.get('/disputes', allow('employee', 'manager'), async (req, res) => {
+  const filter = {};
+  if (typeof req.query.status === 'string' && req.query.status.trim()) {
+    filter.status = req.query.status.trim().toUpperCase();
+  }
+  const rows = await Dispute.find(filter).sort({ createdAt: -1 }).limit(100);
+  const userIds = [...new Set(rows.flatMap((d) => [String(d.raisedBy), d.counterparty ? String(d.counterparty) : null]).filter(Boolean))];
+  const customers = userIds.length ? await Customer.find({ _id: { $in: userIds } }).select('name mobile') : [];
+  const byId = new Map(customers.map((c) => [c.id, c]));
+  res.json(rows.map((d) => ({
+    ticketId: d.ticketId,
+    txnId: d.txnId,
+    type: d.type,
+    status: d.status,
+    recipientConsent: d.recipientConsent,
+    amountPaise: d.amountPaise,
+    reason: d.reason,
+    raisedByName: byId.get(String(d.raisedBy))?.name || 'Customer',
+    counterpartyName: d.counterparty ? (byId.get(String(d.counterparty))?.name || 'Counterparty') : null,
+    returnTxnId: d.returnTxnId || null,
+    resolutionNote: d.resolutionNote || null,
+    createdAt: d.createdAt,
+    resolvedAt: d.resolvedAt || null,
+  })));
+});
+
+adminOps.post('/disputes/:ticketId/resolve', allow('manager'), async (req, res) => {
+  const ticketId = str(req.params.ticketId, 'ticketId');
+  const status = str(req.body.status, 'status').toUpperCase();
+  const resolutionNote = typeof req.body.resolutionNote === 'string' ? req.body.resolutionNote.trim().slice(0, 300) : '';
+  if (!ALLOWED_DISPUTE_RESOLUTION.includes(status)) {
+    throw new HttpError(400, 'Choose UNDER_REVIEW, RESOLVED, or REJECTED');
+  }
+  const updated = await Dispute.findOneAndUpdate(
+    { ticketId, status: { $in: ['OPEN', 'UNDER_REVIEW', 'AWAITING_CONSENT'] } },
+    {
+      $set: {
+        status,
+        resolutionNote: resolutionNote || `Marked ${status} by manager`,
+        resolvedBy: req.user.id,
+        ...(status !== 'UNDER_REVIEW' && { resolvedAt: clockNow() }),
+      },
+    },
+    { new: true },
+  );
+  if (!updated) throw new HttpError(404, 'Open dispute ticket not found');
+  await audit(req.user.id, 'dispute.resolve', 'dispute', ticketId, `Set dispute ${ticketId} to ${status}`, { status, resolutionNote });
+  res.json({ ticketId: updated.ticketId, status: updated.status, resolutionNote: updated.resolutionNote });
+});
+
+// ---------- Maker-Checker Manual Adjustments ----------
+adminOps.get('/adjustments', allow('employee', 'manager'), async (_req, res) => {
+  const rows = await AdjustmentRequest.find()
+    .sort({ createdAt: -1 })
+    .limit(100)
+    .populate('account', 'accountNumber bankCode')
+    .populate('requestedBy', 'username role')
+    .populate('decidedBy', 'username role');
+  res.json(rows.map((a) => ({
+    id: a.id,
+    adjustmentId: a.adjustmentId,
+    accountNumber: a.account?.accountNumber || '',
+    bankCode: a.account?.bankCode || '',
+    direction: a.direction,
+    amountPaise: a.amountPaise,
+    reason: a.reason,
+    status: a.status,
+    journalId: a.journalId || null,
+    decisionNote: a.decisionNote || null,
+    requestedBy: a.requestedBy ? { id: String(a.requestedBy._id), username: a.requestedBy.username, role: a.requestedBy.role } : null,
+    decidedBy: a.decidedBy ? { id: String(a.decidedBy._id), username: a.decidedBy.username, role: a.decidedBy.role } : null,
+    createdAt: a.createdAt,
+    decidedAt: a.decidedAt || null,
+  })));
+});
+
+adminOps.post('/adjustments', allow('employee', 'manager'), async (req, res) => {
+  const accountNumber = str(req.body.accountNumber, 'accountNumber');
+  const direction = str(req.body.direction, 'direction').toLowerCase();
+  const reason = str(req.body.reason, 'reason').slice(0, 300);
+  const { amountPaise } = req.body;
+  if (!['credit', 'debit'].includes(direction)) throw new HttpError(400, 'Direction must be credit or debit');
+  if (!isValidPaise(amountPaise)) throw new HttpError(400, 'Invalid amount');
+  if (reason.length < 5) throw new HttpError(400, 'Provide a clear reason (at least 5 characters)');
+
+  const account = await Account.findOne({ accountNumber });
+  if (!account) throw new HttpError(404, 'Account not found');
+
+  const adjustmentId = makeAdjustmentId();
+  let created;
+  await mongoose.connection.transaction(async (session) => {
+    [created] = await AdjustmentRequest.create([{
+      adjustmentId,
+      account: account._id,
+      direction,
+      amountPaise,
+      reason,
+      requestedBy: req.user.id,
+      status: 'pending',
+    }], { session });
+    await audit(
+      req.user.id,
+      'adjustment.request',
+      'adjustment',
+      adjustmentId,
+      `Requested manual ${direction} of ${amountPaise} paise on ${accountNumber}`,
+      { accountNumber, direction, amountPaise, reason },
+      session,
+    );
+  });
+  res.status(201).json({ id: created.id, adjustmentId: created.adjustmentId, status: created.status });
+});
+
+adminOps.post('/adjustments/:id/approve', allow('manager'), async (req, res) => {
+  const decisionNote = typeof req.body.decisionNote === 'string' ? req.body.decisionNote.trim().slice(0, 300) : '';
+  const target = await AdjustmentRequest.findById(req.params.id);
+  if (!target) throw new HttpError(404, 'Adjustment request not found');
+  if (target.status !== 'pending') throw new HttpError(409, 'Adjustment request is no longer pending');
+  // Strict maker-checker invariant: requester can NEVER approve their own adjustment
+  if (String(target.requestedBy) === req.user.id) {
+    throw new HttpError(403, 'A second approver (different manager) must approve this manual adjustment');
+  }
+
+  let journalId;
+  await mongoose.connection.transaction(async (session) => {
+    const locked = await AdjustmentRequest.findOneAndUpdate(
+      { _id: target._id, status: 'pending', requestedBy: { $ne: req.user.id } },
+      { $set: { status: 'approved', decidedBy: req.user.id, decidedAt: clockNow(), decisionNote } },
+      { session, new: true },
+    );
+    if (!locked) throw new HttpError(409, 'Adjustment request is no longer pending or requires a different approver');
+
+    const move = locked.direction === 'credit'
+      ? bankService.credit({
+        toId: locked.account,
+        amountPaise: locked.amountPaise,
+        note: `Manual adj ${locked.adjustmentId}: ${locked.reason}`,
+        txnId: locked.adjustmentId,
+        journalPurpose: 'ADJUSTMENT',
+        counterSystemCode: 'ADJUSTMENT_POOL',
+      }, session)
+      : bankService.debit({
+        fromId: locked.account,
+        amountPaise: locked.amountPaise,
+        note: `Manual adj ${locked.adjustmentId}: ${locked.reason}`,
+        txnId: locked.adjustmentId,
+        journalPurpose: 'ADJUSTMENT',
+        counterSystemCode: 'ADJUSTMENT_POOL',
+      }, session);
+
+    const { journal } = await move;
+    journalId = journal.journalId;
+    await AdjustmentRequest.updateOne({ _id: locked._id }, { $set: { journalId } }, { session });
+    await audit(
+      req.user.id,
+      'adjustment.approve',
+      'adjustment',
+      locked.adjustmentId,
+      `Approved manual ${locked.direction} of ${locked.amountPaise} paise`,
+      { journalId, requestedBy: String(locked.requestedBy), decisionNote },
+      session,
+    );
+  });
+  res.json({ ok: true, adjustmentId: target.adjustmentId, status: 'approved', journalId });
+});
+
+adminOps.post('/adjustments/:id/reject', allow('manager'), async (req, res) => {
+  const decisionNote = typeof req.body.decisionNote === 'string' ? req.body.decisionNote.trim().slice(0, 300) : '';
+  const updated = await AdjustmentRequest.findOneAndUpdate(
+    { _id: req.params.id, status: 'pending' },
+    { $set: { status: 'rejected', decidedBy: req.user.id, decidedAt: clockNow(), decisionNote } },
+    { new: true },
+  );
+  if (!updated) throw new HttpError(409, 'Adjustment request is no longer pending');
+  await audit(
+    req.user.id,
+    'adjustment.reject',
+    'adjustment',
+    updated.adjustmentId,
+    `Rejected manual adjustment ${updated.adjustmentId}`,
+    { decisionNote },
+  );
+  res.json({ ok: true, adjustmentId: updated.adjustmentId, status: 'rejected' });
+});
+
+// ---------- Reconciliation & Daily Ledger Balance Report ----------
+adminOps.get('/reports/reconciliation', allow('employee', 'manager'), async (_req, res) => {
+  const realToday = istMidnight(new Date());
+  const [runs, todayEntries, allEntries] = await Promise.all([
+    ReconciliationRun.find().sort({ createdAt: -1 }).limit(20).lean(),
+    JournalEntry.find({ createdAt: { $gte: realToday } }).select('journalId txnId purpose lines').lean(),
+    JournalEntry.find().select('journalId txnId purpose lines').lean(),
+  ]);
+  res.json({
+    today: computeLedgerBalanceReport(todayEntries),
+    overall: computeLedgerBalanceReport(allEntries),
+    runs,
+  });
+});
+
+adminOps.post('/reconcile/run', allow('manager'), async (req, res) => {
+  const run = await reconcilePendingPayments();
+  await audit(
+    req.user.id,
+    'reconcile.run',
+    'reconciliation',
+    run.runId,
+    `Manual reconciliation checked ${run.checkedCount} pending payment(s)`,
+    { creditedCount: run.creditedCount, reversedCount: run.reversedCount, escalatedCount: run.escalatedCount, mismatchCount: run.mismatchCount },
+  );
+  res.json(run);
+});
+
+// ---------- Demo Failure Simulator & Test Clock (staff-protected, gated by ENABLE_SIMULATOR) ----------
+adminOps.get('/simulator', allow('employee', 'manager'), (_req, res) => {
+  res.json({
+    enabled: isSimulatorEnabled(),
+    state: getSimulatorState(),
+    clock: getClockState(),
+  });
+});
+
+adminOps.post('/simulator', allow('manager'), async (req, res) => {
+  const next = req.body.reset === true ? resetSimulator() : setSimulatorState(req.body);
+  await audit(req.user.id, 'simulator.update', 'simulator', 'global', 'Updated demo failure simulator flags', next);
+  res.json({ enabled: isSimulatorEnabled(), state: next, clock: getClockState() });
+});
+
+adminOps.post('/clock', allow('manager'), async (req, res) => {
+  if (!isSimulatorEnabled()) {
+    throw new HttpError(403, 'Test clock is disabled (ENABLE_SIMULATOR=false)');
+  }
+  const action = str(req.body.action, 'action').toLowerCase();
+  if (action === 'reset') {
+    resetClock();
+  } else if (action === 'advance') {
+    const days = Number(req.body.days || 0);
+    const minutes = Number(req.body.minutes || 0);
+    if (!Number.isFinite(days) || !Number.isFinite(minutes) || (days === 0 && minutes === 0) || Math.abs(days) > 365 || Math.abs(minutes) > 10_080) {
+      throw new HttpError(400, 'Specify valid days (-365..365) or minutes (-10080..10080)');
+    }
+    if (days !== 0) advanceClockDays(days);
+    if (minutes !== 0) advanceClockMs(minutes * 60_000);
+  } else {
+    throw new HttpError(400, 'Clock action must be advance or reset');
+  }
+  const clock = getClockState();
+  await audit(req.user.id, 'clock.update', 'clock', 'global', `Test clock ${action}`, clock);
+  res.json({ enabled: isSimulatorEnabled(), clock });
+});
+
+// Safe duplicate-request replay verifier: checks idempotency key uniqueness and single-shot journal legs
+adminOps.post('/simulator/duplicate', allow('manager'), async (req, res) => {
+  if (!isSimulatorEnabled()) {
+    throw new HttpError(403, 'Simulator is disabled (ENABLE_SIMULATOR=false)');
+  }
+  const ref = typeof req.body.txnId === 'string' && req.body.txnId.trim() ? req.body.txnId.trim() : null;
+  const payment = ref
+    ? await Payment.findOne({ txnId: ref })
+    : await Payment.findOne({ self: { $ne: true }, txnId: { $exists: true } }).sort({ createdAt: -1 });
+  if (!payment) throw new HttpError(404, 'No payment found to run duplicate-request check');
+
+  const key = payment.idempotencyKey || payment.requestId;
+  // Simulate 3 concurrent duplicate lookups against the unique (payer, requestId) key
+  const [hits, debitEntries, creditEntries, reversalEntries] = await Promise.all([
+    Promise.all([1, 2, 3].map(() => Payment.find({ payer: payment.payer, requestId: key }).select('txnId').lean())),
+    JournalEntry.countDocuments({ txnId: payment.txnId, purpose: 'PAYMENT_DEBIT' }),
+    JournalEntry.countDocuments({ txnId: payment.txnId, purpose: 'PAYMENT_CREDIT' }),
+    JournalEntry.countDocuments({ txnId: payment.txnId, purpose: 'PAYMENT_REVERSAL' }),
+  ]);
+  const counts = hits.map((list) => list.length);
+  const safe = counts.every((c) => c === 1) && debitEntries <= 1 && creditEntries <= 1 && reversalEntries <= 1;
+
+  await audit(
+    req.user.id,
+    'simulator.duplicate',
+    'payment',
+    payment.txnId,
+    `Simulated 3x duplicate-request check on ${payment.txnId}`,
+    { idempotencyKey: key, paymentRecordCounts: counts, debitEntries, creditEntries, reversalEntries, safe },
+  );
+  res.json({
+    txnId: payment.txnId,
+    idempotencyKey: key,
+    replays: 3,
+    paymentRecords: Math.max(...counts),
+    debitEntries,
+    creditEntries,
+    reversalEntries,
+    safe,
+  });
+});

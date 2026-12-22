@@ -249,6 +249,28 @@ One `client` folder builds two separate installable apps (PWA):
 - Local: `npm run dev` (customer, port 5173) and `npm run dev:staff` (staff, port 5174) in `client`.
 - On the server, `STAFF_HOST` / `CUSTOMER_HOST` make `/api/admin` answer only to the staff address and `/api/upi`, `/api/bank` only to the customer address. Staff routes also need a staff login (roles employee/manager).
 
+## Payment Verification System (Phases 1–5)
+
+PaySphere implements a server-authoritative demo Payment Verification System using integer paise, append-only double-entry accounting, unique `txnId` + `Idempotency-Key`, and conditional MongoDB transactions:
+
+- **Phase 1 — Ledger, states, idempotency**: `JournalEntry` (balanced debits/credits with partial unique index preventing duplicate single-shot payment legs), `PaymentEvent` timeline, `INITIATED -> DEBITED -> CREDITED -> SUCCESS` / `FAILED` / `CREDIT_PENDING` / `REVERSAL_PENDING` / `REVERSED`, and `Idempotency-Key` replay protection.
+- **Phase 2 — Failure handling & reconciliation**: Two-phase P2P settlement (`CLEARING` pool), background idempotent reconciler (`reconciler.js`) checking beneficiary credit before retry/reversal, T+1 (person) / T+5 (merchant) reversal deadlines with idempotent ₹100/day late compensation, `POST /api/upi/payments/:txnId/verify`, and automatic pending-status check on app reopen.
+- **Phase 3 — QR & payee verification**: Server-signed `STATIC` and one-time expiring `DYNAMIC` `upi://pay` QR codes (`QR_SIGNING_SECRET` HMAC-SHA256). `POST /api/upi/qr/verify` never trusts `pn` or `mc` from the QR, displays verified name, `PERSON`/`MERCHANT`, `MCC`, and separate `SAVINGS`/`CURRENT` bank account type, and rejects unreadable, tampered, expired, reused, or revoked QRs.
+- **Phase 4 — Fraud, disputes, refunds**: First-time payee warning, risk flags (`UNUSUALLY_LARGE`, `RAPID_REPEAT`, `FIRST_TIME_HIGH_VALUE`), blocked payees, emergency self-freeze, verified-merchant-only collect requests clearly marked `"You will PAY"`, server-confirmed merchant notifications, wrong-recipient consent return (`POST /api/upi/disputes/:ticketId/consent`), and idempotent capped merchant refunds (`POST /api/upi/payments/:txnId/refund`).
+- **Phase 5 — Staff ops, simulator, reports**: Staff Portal tabs for **Transactions** (timeline & double-entry journal inspector), **Disputes & flags**, **Adjustments** (maker-checker requiring reason + second manager approver), and **Reconcile & Sim** (today + all-time balance report, failure simulator toggles, duplicate-request replay check, and test clock). Set `ENABLE_SIMULATOR=false` in production to disable simulator and test clock endpoints.
+
+### Additional API routes
+
+| Area | Routes |
+|---|---|
+| Verification & QR | `GET /upi/payments/:txnId`, `POST /upi/payments/:txnId/verify`, `POST /upi/qr`, `POST /upi/qr/merchant`, `POST /upi/qr/verify`, `GET /upi/qr/mine`, `POST /upi/qr/:tr/revoke` |
+| Safety, Disputes & Refunds | `GET /upi/blocked`, `POST /upi/block`, `DELETE /upi/block/:upiId`, `POST /upi/accounts/:accountId/freeze`, `GET, POST /upi/disputes`, `POST /upi/disputes/:ticketId/consent`, `GET /upi/refunds`, `POST /upi/payments/:txnId/refund` |
+| Staff Ops | `GET /admin/transactions`, `GET /admin/transactions/:txnId`, `GET /admin/disputes`, `POST /admin/disputes/:ticketId/resolve`, `GET, POST /admin/adjustments`, `POST /admin/adjustments/:id/{approve,reject}`, `GET /admin/reports/reconciliation`, `POST /admin/reconcile/run`, `GET, POST /admin/simulator`, `POST /admin/simulator/duplicate`, `POST /admin/clock` |
+
+### On-screen UPI & App PIN Keypad
+
+All 6-digit UPI PIN and 4-digit App Lock PIN screens share the custom NPCI-style `PinPad` component (`client/src/components/PinPad.jsx`) with a bottom-docked separated keypad on full pages, compact divider layout inside modal sheets, and full physical keyboard support on desktop.
+
 ## Free deploy (Render)
 1. **API on Render** (render.com → New → Web Service → your GitHub repo). Root directory `server`, build `npm install`, start `npm run start:prod`, add env `NODE_VERSION=22` and everything from `server/.env.example` (MONGO_URI, REDIS_URL, SESSION_SECRET, BREVO_*, TRUST_PROXY=1, OTP_DEV_CONSOLE=false). Health check path `/api/health`.
 2. MongoDB Atlas → Network Access → allow `0.0.0.0/0` (Render has no fixed IP). Brevo → Security → deactivate "Authorized IPs".

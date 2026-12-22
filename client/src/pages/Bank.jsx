@@ -75,6 +75,10 @@ function Auth({ onToken }) {
             {error && <p className="error">{error}</p>}
             <button className="full-btn">{isNew ? 'Create demo profile' : 'Log in to bank'}</button>
           </form>
+          <div className="bank-upi-shortcut">
+            <span>Want to make a UPI payment?</span>
+            <a href="/upi">Open PaySphere UPI <span aria-hidden="true">→</span></a>
+          </div>
         </section>
       </div>
     </div>
@@ -126,6 +130,7 @@ function Accounts({ token, onToken, logout }) {
   const [statement, setStatement] = useState(null);
   const [emailSaved, setEmailSaved] = useState(false);
   const [pendingEmail, setPendingEmail] = useState(null);
+  const [newAcctType, setNewAcctType] = useState('SAVINGS');
   const [copiedKey, setCopiedKey] = useState('');
   const [error, run] = useRun(logout);
   // Keep wrong-password errors inline on security forms instead of kicking the user out
@@ -149,7 +154,7 @@ function Accounts({ token, onToken, logout }) {
   };
 
   const open = (bankCode) => run(async () => {
-    setOpened(await api('/bank/accounts', { token, body: { bankCode } }));
+    setOpened(await api('/bank/accounts', { token, body: { bankCode, accountType: newAcctType } }));
     await load();
   });
   const saveDob = (e) => {
@@ -265,7 +270,7 @@ function Accounts({ token, onToken, logout }) {
         {/* Overview tab */}
         {tab === 'overview' && (
           <div className="bank-overview-grid">
-            <div className="bank-col">
+            <div className="bank-col bank-overview-accounts">
               <div className="section-head">
                 <h2>Your accounts</h2>
                 {accounts.length > 0 && <button type="button" className="quiet-link" onClick={() => setTab('accounts')}>Manage cards →</button>}
@@ -277,20 +282,24 @@ function Accounts({ token, onToken, logout }) {
                   <p className="muted">Open your first demo bank account on the right to get an account number, IFSC, and virtual debit card.</p>
                 </section>
               ) : (
-                accounts.map((a) => (
+                <div className="bank-accounts-grid overview-accounts-grid">
+                {accounts.map((a) => (
                   <section className="card bank-account-card" key={a._id}>
                     <DebitCard account={a} bankName={bankName(a.bankCode)} holder={me.name} />
-                    <div className="account-info-row">
-                      <div>
-                        <small className="muted">Available balance</small>
-                        <p className="balance">{rupees(a.balancePaise)}</p>
+                    <div className="account-card-details">
+                      <div className="account-info-row">
+                        <div>
+                          <small className="muted">Available balance</small>
+                          <p className="balance">{rupees(a.balancePaise)}</p>
+                        </div>
+                        <span className={a.status === 'active' ? 'badge ok' : 'badge bad'}>{a.status}</span>
                       </div>
-                      <span className={a.status === 'active' ? 'badge ok' : 'badge bad'}>{a.status}</span>
+                      <dl className="acct-dl">
+                        <dt>Account number</dt><dd>{a.accountNumber}</dd>
+                        <dt>Account type</dt><dd>{a.accountType || 'SAVINGS'}</dd>
+                        <dt>IFSC</dt><dd>{a.ifsc}</dd>
+                      </dl>
                     </div>
-                    <dl className="acct-dl">
-                      <dt>Account number</dt><dd>{a.accountNumber}</dd>
-                      <dt>IFSC</dt><dd>{a.ifsc}</dd>
-                    </dl>
                     <div className="actions">
                       <button type="button" onClick={() => show(a)}>Bank statement</button>
                       <button type="button" className="ghost" onClick={() => copy(a._id, `A/C ${a.accountNumber}, IFSC ${a.ifsc}`)}>
@@ -298,7 +307,8 @@ function Accounts({ token, onToken, logout }) {
                       </button>
                     </div>
                   </section>
-                ))
+                ))}
+                </div>
               )}
             </div>
 
@@ -308,6 +318,10 @@ function Accounts({ token, onToken, logout }) {
                   <div className="section-head tight">
                     <h2>Open a bank account</h2>
                     <span className="badge">{free.length} available</span>
+                  </div>
+                  <div className="segmented acct-type-pick" role="group" aria-label="Account type">
+                    <button type="button" className={newAcctType === 'SAVINGS' ? 'on' : ''} onClick={() => setNewAcctType('SAVINGS')}>Savings</button>
+                    <button type="button" className={newAcctType === 'CURRENT' ? 'on' : ''} onClick={() => setNewAcctType('CURRENT')}>Current</button>
                   </div>
                   <div className="open-bank-list">
                     {free.map((b) => (
@@ -367,6 +381,7 @@ function Accounts({ token, onToken, logout }) {
                   </div>
                   <dl className="acct-dl">
                     <dt>Account number</dt><dd>{a.accountNumber}</dd>
+                    <dt>Account type</dt><dd>{a.accountType || 'SAVINGS'}</dd>
                     <dt>IFSC</dt><dd>{a.ifsc}</dd>
                     <dt>Card expires</dt><dd>{a.card.expiry}</dd>
                   </dl>
@@ -385,6 +400,10 @@ function Accounts({ token, onToken, logout }) {
             {free.length > 0 && (
               <section className="card">
                 <h2>Add another demo bank</h2>
+                <div className="segmented acct-type-pick" role="group" aria-label="Account type">
+                  <button type="button" className={newAcctType === 'SAVINGS' ? 'on' : ''} onClick={() => setNewAcctType('SAVINGS')}>Savings</button>
+                  <button type="button" className={newAcctType === 'CURRENT' ? 'on' : ''} onClick={() => setNewAcctType('CURRENT')}>Current</button>
+                </div>
                 <div className="open-bank-list">
                   {free.map((b) => (
                     <div className="open-bank-row" key={b.code}>

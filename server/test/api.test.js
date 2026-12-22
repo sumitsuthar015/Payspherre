@@ -18,9 +18,9 @@ function serve(t) {
   return new Promise((resolve) => server.once('listening', () => resolve(`http://127.0.0.1:${server.address().port}/api`)));
 }
 
-async function request(base, path, { token, body } = {}) {
+async function request(base, path, { token, body, method } = {}) {
   const response = await fetch(base + path, {
-    method: body ? 'POST' : 'GET',
+    method: method || (body ? 'POST' : 'GET'),
     headers: { 'Content-Type': 'application/json', ...(token && { Authorization: `Bearer ${token}` }) },
     body: body && JSON.stringify(body),
   });
@@ -75,7 +75,7 @@ test('API payment debits and credits accounts in a database transaction', { skip
     assert.equal(registered.status, 201);
     const accountResult = await request(base, '/bank/accounts', { token: registered.data.token, body: { bankCode: 'SAHY' } });
     assert.equal(accountResult.status, 201);
-    return { token: registered.data.token, mobile, email, account: accountResult.data };
+    return { token: registered.data.token, name, mobile, email, account: accountResult.data };
   };
   const sender = await openCustomer('Test Sender', '9000000701', 'sender@example.test');
   const receiver = await openCustomer('Test Receiver', '9000000702', 'receiver@example.test');
@@ -111,10 +111,233 @@ test('API payment debits and credits accounts in a database transaction', { skip
   } });
   assert.equal(paid.status, 200);
   assert.equal(paid.data.status, 'success');
+  assert.equal(paid.data.state, 'SUCCESS');
+  assert.ok(paid.data.txnId);
+
+  // Idempotent replay: 3 simultaneous calls with the same requestId never debit or credit twice
+  const replays = await Promise.all([1, 2, 3].map(() => request(base, '/upi/pay', { token: senderUpi.token, body: {
+    to: receiverUpi.upiId, accountId: sender.account.id, amountPaise: 1250, pin: '123456', requestId: 'api-test-payment-1',
+  } })));
+  for (const r of replays) assert.equal(r.data.txnId, paid.data.txnId);
+
+  // Status endpoint exposes full append-only state timeline
+  const lookedUp = await request(base, `/upi/payments/${paid.data.txnId}`, { token: senderUpi.token });
+  assert.equal(lookedUp.status, 200);
+  assert.deepEqual(lookedUp.data.events.map((e) => e.toState), ['INITIATED', 'DEBITED', 'CREDITED', 'SUCCESS']);
+
+  // Concurrency / double-spend protection: two simultaneous Rs 300 payments when Rs 487.50 remains
+  const [c1, c2] = await Promise.all([
+    request(base, '/upi/pay', { token: senderUpi.token, body: {
+      to: receiverUpi.upiId, accountId: sender.account.id, amountPaise: 30_000, pin: '123456', requestId: 'api-test-race-1',
+    } }),
+    request(base, '/upi/pay', { token: senderUpi.token, body: {
+      to: receiverUpi.upiId, accountId: sender.account.id, amountPaise: 30_000, pin: '123456', requestId: 'api-test-race-2',
+    } }),
+  ]);
+  const outcomes = [c1.data.status, c2.data.status].sort();
+  assert.deepEqual(outcomes, ['failed', 'success']);
+
   const senderAccounts = await request(base, '/bank/accounts', { token: sender.token });
   const receiverAccounts = await request(base, '/bank/accounts', { token: receiver.token });
-  assert.equal(senderAccounts.data[0].balancePaise, 48_750);
-  assert.equal(receiverAccounts.data[0].balancePaise, 1_250);
+  assert.equal(senderAccounts.data[0].balancePaise, 18_750);
+  assert.equal(receiverAccounts.data[0].balancePaise, 31_250);
   assert.equal(await Payment.countDocuments({ requestId: 'api-test-payment-1' }), 1);
   assert.ok(await Customer.findOne({ mobile: sender.mobile }));
+
+  // Every double-entry journal balances to zero
+  const journals = await modelModule.JournalEntry.find();
+  assert.ok(journals.length >= 4);
+  for (const j of journals) {
+    const debit = j.lines.filter((l) => l.side === 'debit').reduce((s, l) => s + l.amountPaise, 0);
+    const credit = j.lines.filter((l) => l.side === 'credit').reduce((s, l) => s + l.amountPaise, 0);
+    assert.equal(debit, credit);
+  }
+
+  // Phase 2: post-debit failure -> CREDIT_PENDING -> reconcile retry -> SUCCESS (no double credit)
+  const sim = await import('../src/services/simulator.js');
+  const rec = await import('../src/services/reconciler.js');
+  const clk = await import('../src/utils/clock.js');
+  t.after(() => { sim.resetSimulator(); clk.resetClock(); });
+
+  sim.setSimulatorState({ failAfterDebit: true });
+  const pendingPay = await request(base, '/upi/pay', { token: senderUpi.token, body: {
+    to: receiverUpi.upiId, accountId: sender.account.id, amountPaise: 500, pin: '123456', requestId: 'api-test-pending-1',
+  } });
+  assert.equal(pendingPay.data.status, 'pending');
+  assert.equal(pendingPay.data.state, 'CREDIT_PENDING');
+  sim.resetSimulator();
+  await rec.reconcilePendingPayments();
+  const afterRetry = await request(base, `/upi/payments/${pendingPay.data.txnId}`, { token: senderUpi.token });
+  assert.equal(afterRetry.data.state, 'SUCCESS');
+  assert.equal(await modelModule.JournalEntry.countDocuments({ txnId: pendingPay.data.txnId, purpose: 'PAYMENT_CREDIT' }), 1);
+
+  // Bank offline across retries -> REVERSAL_PENDING -> REVERSED + T+2 Rs 100/day compensation once
+  sim.setSimulatorState({ bankOffline: true });
+  const offlinePay = await request(base, '/upi/pay', { token: senderUpi.token, body: {
+    to: receiverUpi.upiId, accountId: sender.account.id, amountPaise: 400, pin: '123456', requestId: 'api-test-offline-1',
+  } });
+  assert.equal(offlinePay.data.state, 'CREDIT_PENDING');
+  await rec.reconcilePendingPayments();
+  await rec.reconcilePendingPayments();
+  sim.setSimulatorState({ bankOffline: false });
+  clk.advanceClockDays(2);
+  await rec.reconcilePendingPayments();
+  const reversed = await request(base, `/upi/payments/${offlinePay.data.txnId}`, { token: senderUpi.token });
+  assert.equal(reversed.data.state, 'REVERSED');
+  assert.equal(reversed.data.compensationPaidPaise, 10_000);
+  // Running reconcile twice on the same day must not pay compensation again
+  const run2 = await rec.reconcilePendingPayments();
+  const stillSame = await request(base, `/upi/payments/${offlinePay.data.txnId}`, { token: senderUpi.token });
+  assert.equal(stillSame.data.compensationPaidPaise, 10_000);
+  assert.equal(run2.ledgerBalanced, true);
+  assert.equal(run2.mismatchCount, 0);
+
+  // Phase 3: signed QR generation, server verification, spoof override, CURRENT person account, expiry, tamper, dynamic single-use
+  await modelModule.Account.updateOne({ _id: receiver.account.id }, { $set: { accountType: 'CURRENT' } });
+  const issuedDyn = await request(base, '/upi/qr', {
+    token: receiverUpi.token,
+    body: { mode: 'DYNAMIC', amountPaise: 2500, expiresInMinutes: 10 },
+  });
+  assert.equal(issuedDyn.status, 201);
+  assert.equal(issuedDyn.data.accountType, 'CURRENT');
+  assert.equal(issuedDyn.data.payeeType, 'PERSON');
+
+  // Spoofed pn & mc in QR URI must be overridden by authoritative server values
+  const spoofedUrl = new URL(issuedDyn.data.uri);
+  spoofedUrl.searchParams.set('pn', 'Fake Cafe');
+  spoofedUrl.searchParams.set('mc', '5812');
+  const verifiedSpoof = await request(base, '/upi/qr/verify', {
+    token: senderUpi.token,
+    body: { qrText: spoofedUrl.toString() },
+  });
+  assert.equal(verifiedSpoof.status, 200);
+  assert.equal(verifiedSpoof.data.name, receiver.name);
+  assert.equal(verifiedSpoof.data.payeeType, 'PERSON');
+  assert.equal(verifiedSpoof.data.mcc, null);
+  assert.equal(verifiedSpoof.data.accountType, 'CURRENT');
+  assert.deepEqual(verifiedSpoof.data.spoofedFields, ['name', 'mcc']);
+
+  // Tampered amount must fail verification
+  const tamperedUrl = new URL(issuedDyn.data.uri);
+  tamperedUrl.searchParams.set('am', '1.00');
+  const tamperedRes = await request(base, '/upi/qr/verify', {
+    token: senderUpi.token,
+    body: { qrText: tamperedUrl.toString() },
+  });
+  assert.equal(tamperedRes.status, 400);
+  assert.equal(tamperedRes.data.code, 'TAMPERED');
+
+  // Paying the dynamic QR concurrently with two different requestIds allows only one debit
+  const [dq1, dq2] = await Promise.all([
+    request(base, '/upi/pay', { token: senderUpi.token, body: {
+      to: receiverUpi.upiId, accountId: sender.account.id, amountPaise: 2500, pin: '123456', requestId: 'api-test-dqr-1', qrRef: issuedDyn.data.tr,
+    } }),
+    request(base, '/upi/pay', { token: senderUpi.token, body: {
+      to: receiverUpi.upiId, accountId: sender.account.id, amountPaise: 2500, pin: '123456', requestId: 'api-test-dqr-2', qrRef: issuedDyn.data.tr,
+    } }),
+  ]);
+  assert.deepEqual([dq1.data.status, dq2.data.status].sort(), ['failed', 'success']);
+
+  // Re-verifying used dynamic QR fails with REUSED
+  const reusedRes = await request(base, '/upi/qr/verify', {
+    token: senderUpi.token,
+    body: { qrText: issuedDyn.data.uri },
+  });
+  assert.equal(reusedRes.status, 409);
+  assert.equal(reusedRes.data.code, 'REUSED');
+
+  // Expired dynamic QR fails with EXPIRED when clock passes expiry
+  const issuedExp = await request(base, '/upi/qr', {
+    token: receiverUpi.token,
+    body: { mode: 'DYNAMIC', amountPaise: 1000, expiresInMinutes: 5 },
+  });
+  clk.advanceClockMs(6 * 60_000);
+  const expiredRes = await request(base, '/upi/qr/verify', {
+    token: senderUpi.token,
+    body: { qrText: issuedExp.data.uri },
+  });
+  assert.equal(expiredRes.status, 410);
+  assert.equal(expiredRes.data.code, 'EXPIRED');
+
+  // Phase 4: collect requests restricted to verified merchants, block payee, wrong-recipient consent, capped idempotent merchant refunds, self-freeze
+  const nonMerchantReq = await request(base, '/upi/requests', {
+    token: receiverUpi.token,
+    body: { to: senderUpi.upiId, amountPaise: 500, note: 'Fake collect' },
+  });
+  assert.equal(nonMerchantReq.status, 403);
+
+  // Promote receiver to verified merchant to test collect + partial/concurrent refunds
+  await Customer.updateOne({ mobile: receiver.mobile }, { $set: { isMerchant: true, merchantVerified: true, merchantCode: '5812' } });
+  const merchantReq = await request(base, '/upi/requests', {
+    token: receiverUpi.token,
+    body: { to: senderUpi.upiId, amountPaise: 1000, note: 'Coffee' },
+  });
+  assert.equal(merchantReq.status, 201);
+  const incomingReqs = await request(base, '/upi/requests', { token: senderUpi.token });
+  assert.equal(incomingReqs.data.find((r) => r.id === merchantReq.data.id).collectWarning, 'You will PAY');
+
+  // Block & unblock prevents payment
+  const blocked = await request(base, '/upi/block', { token: senderUpi.token, body: { upiId: receiverUpi.upiId, reason: 'Spam' } });
+  assert.equal(blocked.status, 201);
+  const blockedPay = await request(base, '/upi/pay', { token: senderUpi.token, body: {
+    to: receiverUpi.upiId, accountId: sender.account.id, amountPaise: 100, pin: '123456', requestId: 'api-test-blocked-1',
+  } });
+  assert.equal(blockedPay.status, 403);
+  const unblocked = await request(base, `/upi/block/${encodeURIComponent(receiverUpi.upiId)}`, { token: senderUpi.token, method: 'DELETE' });
+  assert.equal(unblocked.status, 200);
+
+  // Wrong-recipient dispute: decline moves zero money; approve returns atomically
+  const wrongDispute = await request(base, '/upi/disputes', { token: senderUpi.token, body: {
+    txnId: paid.data.txnId, type: 'WRONG_RECIPIENT', reason: 'Sent to wrong account',
+  } });
+  assert.equal(wrongDispute.status, 201);
+  assert.equal(wrongDispute.data.status, 'AWAITING_CONSENT');
+  const declined = await request(base, `/upi/disputes/${wrongDispute.data.ticketId}/consent`, {
+    token: receiverUpi.token, body: { action: 'decline' },
+  });
+  assert.equal(declined.data.status, 'REJECTED');
+
+  // Concurrent partial refunds cannot exceed original payment amount (paid.data.amountPaise = 1250)
+  const [rf1, rf2] = await Promise.all([
+    request(base, `/upi/payments/${paid.data.txnId}/refund`, { token: receiverUpi.token, body: {
+      amountPaise: 800, pin: '123456', idempotencyKey: 'rfd-race-1',
+    } }),
+    request(base, `/upi/payments/${paid.data.txnId}/refund`, { token: receiverUpi.token, body: {
+      amountPaise: 800, pin: '123456', idempotencyKey: 'rfd-race-2',
+    } }),
+  ]);
+  assert.deepEqual([rf1.status, rf2.status].sort((a, b) => a - b), [201, 409]);
+
+  // Self-freeze blocks further outgoing payment
+  const frozen = await request(base, `/upi/accounts/${sender.account.id}/freeze`, { token: senderUpi.token, body: { pin: '123456' } });
+  assert.equal(frozen.data.status, 'frozen');
+  const afterFreeze = await request(base, '/upi/pay', { token: senderUpi.token, body: {
+    to: receiverUpi.upiId, accountId: sender.account.id, amountPaise: 100, pin: '123456', requestId: 'api-test-after-freeze',
+  } });
+  assert.equal(afterFreeze.data.status, 'failed');
+
+  // Phase 5: staff txn lookup timeline, maker-checker adjustment requiring 2nd manager, balanced reconciliation report
+  const manager2 = await Staff.create({ username: 'test-manager-2', role: 'manager', passwordHash: await bcryptModule.default.hash('manager2-pass-123', 4) });
+  const mgr1Token = sign(manager.id, 'manager');
+  const mgr2Token = sign(manager2.id, 'manager');
+
+  const txnDetail = await request(base, `/admin/transactions/${paid.data.txnId}`, { token: mgr1Token });
+  assert.equal(txnDetail.status, 200);
+  assert.ok(txnDetail.data.events.length >= 4);
+  assert.ok(txnDetail.data.journals.length >= 2);
+
+  const adjReq = await request(base, '/admin/adjustments', {
+    token: mgr1Token,
+    body: { accountNumber: receiver.account.accountNumber, direction: 'credit', amountPaise: 1000, reason: 'Fee waiver correction' },
+  });
+  assert.equal(adjReq.status, 201);
+  assert.equal((await request(base, `/admin/adjustments/${adjReq.data.id}/approve`, { token: mgr1Token, body: {} })).status, 403);
+  const adjApproved = await request(base, `/admin/adjustments/${adjReq.data.id}/approve`, { token: mgr2Token, body: { decisionNote: 'Verified' } });
+  assert.equal(adjApproved.status, 200);
+  assert.ok(adjApproved.data.journalId);
+
+  const recReport = await request(base, '/admin/reports/reconciliation', { token: mgr1Token });
+  assert.equal(recReport.status, 200);
+  assert.equal(recReport.data.overall.balanced, true);
+  assert.equal(recReport.data.overall.mismatches.length, 0);
 });

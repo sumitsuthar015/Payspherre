@@ -3,7 +3,7 @@ import Icon from '../components/Icon.jsx';
 import Sheet from '../components/Sheet.jsx';
 import MyQr from './MyQr.jsx';
 import { initialsOf } from './Home.jsx';
-import { api } from '../lib/ui.jsx';
+import { api, useRun } from '../lib/ui.jsx';
 import AutoPay from './AutoPay.jsx';
 import PinManager from './PinManager.jsx';
 import ScheduledPayments from './ScheduledPayments.jsx';
@@ -15,6 +15,7 @@ export default function Profile({ me, accounts, onAdd, onBalance, onPrimary, onS
   const [account, setAccount] = useState(null);
   const [activeMandates, setActiveMandates] = useState(0);
   const [settingsOpen, setSettingsOpen] = useState(section === 'settings');
+  const [logoutError, runLogout] = useRun(logout);
   const updateMandateCount = useCallback((count) => setActiveMandates(count), []);
   const close = () => { setOpen(null); setAccount(null); };
   useEffect(() => {
@@ -84,6 +85,8 @@ export default function Profile({ me, accounts, onAdd, onBalance, onPrimary, onS
           <p className="muted">Change your PIN with your current PIN, or reset it by verifying your linked demo debit card in Manage UPI PIN.</p>
           <a className="app-link plain" href="/">Go to demo bank</a>
           <button onClick={signOut}>Log out</button>
+          <button className="ghost" onClick={() => runLogout(async () => { await api('/upi/logout-all', { token, body: {} }); signOut(); })}>Log out all devices</button>
+          {logoutError && <p className="error">{logoutError}</p>}
         </Sheet>
       )}
     </div>

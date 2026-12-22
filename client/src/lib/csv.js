@@ -1,7 +1,7 @@
 // Quotes every cell, and stops spreadsheet apps treating names as formulas
 const cell = (v) => {
   const text = String(v ?? '');
-  return `"${(/^[=+\-@]/.test(text) ? "'" + text : text).replace(/"/g, '""')}"`;
+  return `"${(/^[=+\-@\t\r]/.test(text) ? "'" + text : text).replace(/"/g, '""')}"`;
 };
 
 export const statementCsv = (rows) => [

@@ -9,8 +9,8 @@ export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '');
   const app = (process.env.VITE_APP || env.VITE_APP) === 'staff' ? 'staff' : 'customer';
   const page = app === 'staff'
-    ? { THEME: '#102720', ICON: '/staff', TITLE: 'PaySphere Bank Staff' }
-    : { THEME: '#17382d', ICON: '/paysphere', TITLE: 'PaySphere' };
+    ? { THEME: '#0F172A', ICON: '/staff', TITLE: 'PaySphere Bank Staff' }
+    : { THEME: '#2563EB', ICON: '/paysphere', TITLE: 'PaySphere' };
   return {
     plugins: [react(), {
       name: 'app-html',

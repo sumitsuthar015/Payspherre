@@ -1,6 +1,22 @@
 import { randomInt } from 'node:crypto';
 
 // Invented banks only: this is a demo
+// Date of birth as YYYY-MM-DD. Returns the Date, or null when it is not a real past date.
+export function parseDob(value, now = new Date()) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
+  const d = new Date(`${value}T00:00:00Z`);
+  if (Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== value) return null;
+  if (d.getUTCFullYear() < 1900 || d > now) return null;
+  return d;
+}
+
+// True when the person has turned 18 (UPI and the demo bank are for adults only)
+export function isAdult(dob, now = new Date()) {
+  if (!(dob instanceof Date) || Number.isNaN(dob.getTime())) return false;
+  const eighteen = new Date(Date.UTC(dob.getUTCFullYear() + 18, dob.getUTCMonth(), dob.getUTCDate()));
+  return eighteen <= now;
+}
+
 export const BANKS = [
   { code: 'SAHY', name: 'Sahyadri Demo Bank' },
   { code: 'KONK', name: 'Konkan Demo Bank' },

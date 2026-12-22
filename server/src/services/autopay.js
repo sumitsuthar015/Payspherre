@@ -2,6 +2,7 @@ import mongoose from 'mongoose';
 import { Mandate, ScheduledPayment, UpiProfile, Payment, Notification } from '../models/index.js';
 import { HttpError } from '../middleware/auth.js';
 import * as bankService from './bankService.js';
+import { assertDailyLimit } from '../routes/pay.js';
 import { nextMandateDate, mandatePeriod } from '../utils/schedule.js';
 
 async function runOne(id, now) {
@@ -28,27 +29,22 @@ async function runOne(id, now) {
 
       const period = mandatePeriod(dueAt);
       const requestId = `mandate:${current.id}:${period}`;
-      const IST = 330 * 60_000;
-      const midnight = new Date(Math.floor((Date.now() + IST) / 86_400_000) * 86_400_000 - IST);
-      const [today] = await Payment.aggregate([
-        { $match: { payer: new mongoose.Types.ObjectId(current.owner), status: 'success', self: { $ne: true }, createdAt: { $gte: midnight } } },
-        { $group: { _id: null, total: { $sum: '$amountPaise' } } },
-      ]).session(session);
-      if ((today?.total ?? 0) + current.amountPaise > 10_000_000) throw new HttpError(409, 'Daily limit of Rs 1,00,000 exceeded');
+      await assertDailyLimit(current.owner, current.amountPaise, session);
+      const payerName = (await bankService.getCustomer(current.owner))?.name || 'PaySphere user';
 
       await bankService.transfer({
         fromId: current.account, toId: payeeAccountId, amountPaise: current.amountPaise,
-        fromNote: `AutoPay: ${current.note}`, toNote: `AutoPay from ${current.payeeName}`,
+        fromNote: `AutoPay: ${current.note}`, toNote: `AutoPay from ${payerName}`,
       }, session);
       const [payment] = await Payment.create([{
-        payer: current.owner, payee: current.payee, payerName: (await bankService.getCustomer(current.owner))?.name,
+        payer: current.owner, payee: current.payee, payerName,
         payeeName: current.payeeName, payerUpi: payerProfile.upiId, payeeUpi: current.payeeUpi,
         amountPaise: current.amountPaise, note: `AutoPay: ${current.note}`, status: 'success', requestId,
       }], { session, ordered: true });
       await Notification.create([{
         user: current.owner, actor: current.owner, type: 'autopay', title: 'AutoPay completed', body: `${current.note} payment sent to ${current.payeeName}`, payment: payment.id,
       }, {
-        user: current.payee, actor: current.owner, type: 'payment', title: 'Money received', body: `AutoPay payment received from ${(await bankService.getCustomer(current.owner))?.name}`, payment: payment.id,
+        user: current.payee, actor: current.owner, type: 'payment', title: 'Money received', body: `AutoPay payment received from ${payerName}`, payment: payment.id,
       }], { session, ordered: true });
     });
   } catch (error) {
@@ -97,28 +93,22 @@ async function runScheduledOne(id, now) {
       if (!payerProfile?.links.some((link) => String(link.account) === String(current.account))) throw new HttpError(409, 'The scheduled payment account is no longer linked');
       if (!payeeProfile?.links[0]?.account) throw new HttpError(409, 'The recipient has no linked account');
 
-      const IST = 330 * 60_000;
-      const midnight = new Date(Math.floor((Date.now() + IST) / 86_400_000) * 86_400_000 - IST);
-      const [today] = await Payment.aggregate([
-        { $match: { payer: new mongoose.Types.ObjectId(current.payer), status: 'success', self: { $ne: true }, createdAt: { $gte: midnight } } },
-        { $group: { _id: null, total: { $sum: '$amountPaise' } } },
-      ]).session(session);
-      if ((today?.total ?? 0) + current.amountPaise > 10_000_000) throw new HttpError(409, 'Daily limit of Rs 1,00,000 exceeded');
+      await assertDailyLimit(current.payer, current.amountPaise, session);
 
-      const payer = await bankService.getCustomer(current.payer);
+      const payerName = (await bankService.getCustomer(current.payer))?.name || 'PaySphere user';
       await bankService.transfer({
         fromId: current.account, toId: payeeProfile.links[0].account, amountPaise: current.amountPaise,
-        fromNote: `Scheduled payment to ${current.payeeName}`, toNote: `Scheduled payment from ${payer.name}`,
+        fromNote: `Scheduled payment to ${current.payeeName}`, toNote: `Scheduled payment from ${payerName}`,
       }, session);
       const [payment] = await Payment.create([{
-        payer: current.payer, payee: current.payee, payerName: payer.name, payeeName: current.payeeName,
+        payer: current.payer, payee: current.payee, payerName, payeeName: current.payeeName,
         payerUpi: payerProfile.upiId, payeeUpi: current.payeeUpi, amountPaise: current.amountPaise,
         note: current.note, status: 'success', requestId: `scheduled:${current.id}`,
       }], { session });
       await Notification.create([{
         user: current.payer, actor: current.payer, type: 'scheduled', title: 'Scheduled payment sent', body: `Payment sent to ${current.payeeName}`, payment: payment.id,
       }, {
-        user: current.payee, actor: current.payer, type: 'payment', title: 'Money received', body: `Scheduled payment received from ${payer.name}`, payment: payment.id,
+        user: current.payee, actor: current.payer, type: 'payment', title: 'Money received', body: `Scheduled payment received from ${payerName}`, payment: payment.id,
       }], { session, ordered: true });
     });
   } catch (error) {
@@ -149,8 +139,14 @@ async function runScheduledOne(id, now) {
 
 export async function runDueMandates() {
   const now = new Date();
-  const due = await Mandate.find({ status: 'active', nextRunAt: { $lte: now } }).select('_id').limit(100);
-  for (const item of due) await runOne(item.id, now);
-  const scheduled = await ScheduledPayment.find({ status: 'pending', runAt: { $lte: now } }).select('_id').limit(100);
-  for (const item of scheduled) await runScheduledOne(item.id, now);
+  const due = await Mandate.find({ status: 'active', nextRunAt: { $lte: now } }).sort({ nextRunAt: 1 }).select('_id').limit(100);
+  for (const item of due) {
+    try { await runOne(item.id, now); }
+    catch (error) { console.error(`Mandate ${item.id} failed:`, error.message); }
+  }
+  const scheduled = await ScheduledPayment.find({ status: 'pending', runAt: { $lte: now } }).sort({ runAt: 1 }).select('_id').limit(100);
+  for (const item of scheduled) {
+    try { await runScheduledOne(item.id, now); }
+    catch (error) { console.error(`Scheduled payment ${item.id} failed:`, error.message); }
+  }
 }

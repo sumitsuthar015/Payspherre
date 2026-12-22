@@ -1,6 +1,6 @@
 import { ResultMark, CountUp } from '../components/Result.jsx';
 import { useEffect, useState } from 'react';
-import { api, rupees, useRun, formData } from '../lib/ui.jsx';
+import { api, rupees, useRun, formData, newRequestId } from '../lib/ui.jsx';
 import Icon from '../components/Icon.jsx';
 import { initialsOf } from './Home.jsx';
 
@@ -31,7 +31,7 @@ export default function Pay({ token, accounts, logout, close, scanned }) {
   const review = (e) => {
     const { accountId, note } = formData(e);
     // One requestId per order, so retrying cannot pay twice
-    setOrder({ to: payee.upiId, accountId, note, amountPaise: Math.round(Number(amount) * 100), requestId: `${Date.now()}-${Math.random()}` });
+    setOrder({ to: payee.upiId, accountId, note, amountPaise: Math.round(Number(amount) * 100), requestId: newRequestId() });
   };
   const confirm = (e) => {
     const { pin } = formData(e);

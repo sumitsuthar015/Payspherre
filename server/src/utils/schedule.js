@@ -16,3 +16,8 @@ export function mandatePeriod(dueAt) {
   const { year, month } = istParts(dueAt);
   return `${year}-${String(month + 1).padStart(2, '0')}`;
 }
+
+export function istMidnight(now = new Date()) {
+  const DAY = 86_400_000;
+  return new Date(Math.floor((now.getTime() + IST_OFFSET) / DAY) * DAY - IST_OFFSET);
+}

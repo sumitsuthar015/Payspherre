@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { API, api, rupees, useRun, formData } from '../lib/ui.jsx';
 import '../styles/upi.css';
-import '../styles/aurora.css';
 import Pay from '../screens/Pay.jsx';
 import Bill from '../screens/Bill.jsx';
 import Bills from '../screens/Bills.jsx';
@@ -18,9 +17,7 @@ import Icon from '../components/Icon.jsx';
 import Sheet from '../components/Sheet.jsx';
 import Money from '../screens/Money.jsx';
 import { useSettings } from '../lib/settings.jsx';
-import { Sidebar, Logo, Orb } from '../components/Shell.jsx';
-import { Ambient } from '../components/Mascots.jsx';
-import Assistant from '../screens/Assistant.jsx';
+import { Sidebar, Logo } from '../components/Shell.jsx';
 import MyQr from '../screens/MyQr.jsx';
 import { useRipple } from '../lib/useRipple.js';
 import LockScreen from '../screens/LockScreen.jsx';
@@ -72,7 +69,7 @@ export default function Upi() {
     page = <App token={token} logout={expired} signOut={signOut} lockApp={lock} pinOn={Boolean(lockToken)} onPinSet={pinSet} onPinRemoved={pinRemoved} navRef={navRef} onPage={setActivePage} />;
   }
   const inApp = token && !offerPin;
-  return <div className={inApp ? 'shell' : 'shell bare'}>{inApp && <Sidebar active={activePage} onNav={(name) => navRef.current?.(name)} onSignOut={signOut} />}<div className="phone"><Ambient />{page}</div></div>;
+  return <div className={inApp ? 'shell' : 'shell bare'}>{inApp && <Sidebar active={activePage} onNav={(name) => navRef.current?.(name)} onSignOut={signOut} />}<div className="phone">{page}</div></div>;
 }
 
 function PageHead({ title, sub }) {
@@ -133,7 +130,7 @@ function Login({ onLogin, forgot, onBack }) {
         ) : (
           <form className="card" onSubmit={verify} key="otp">
             <h2>Verify OTP</h2>
-            <p className="muted">Enter the 6-digit code sent to {email}. It is valid for 5 minutes.</p>
+            <p className="muted">If {email} has a PaySphere profile, a 6-digit code was sent to it. It is valid for 5 minutes.</p>
             <input name="otp" inputMode="numeric" pattern="\d{6}" placeholder="6-digit OTP" required />
             <button>Verify</button>
             <button type="button" className="ghost" onClick={() => setAuthMode(null)}>Change email</button>
@@ -169,7 +166,6 @@ function App({ token, logout, signOut, lockApp, pinOn, onPinSet, onPinRemoved, n
   const [scanning, setScanning] = useState(false);
   const [scanned, setScanned] = useState(null);
   const [money, setMoney] = useState(null);
-  const [helperOpen, setHelperOpen] = useState(false);
   const [qrOpen, setQrOpen] = useState(false);
   useRipple();
   const [error, run] = useRun(logout);
@@ -248,7 +244,6 @@ function App({ token, logout, signOut, lockApp, pinOn, onPinSet, onPinRemoved, n
     else if (name === 'Rewards') setTab('rewards');
     else if (name === 'Bank Accounts') { setSection('accounts'); setTab('profile'); }
     else if (name === 'Settings') { setSection('settings'); setTab('profile'); }
-    else if (name === 'Help & Support') setHelperOpen(true);
     run(load);
   };
   const pageName = money || transfer || chatWith || bill || paying || scanning ? null
@@ -334,12 +329,6 @@ function App({ token, logout, signOut, lockApp, pinOn, onPinSet, onPinRemoved, n
       )}
       {statementFor && <Statement token={token} account={statementFor} logout={logout} close={() => setStatementFor(null)} />}
       {balanceFor && <Balance token={token} account={balanceFor} logout={logout} close={() => setBalanceFor(null)} />}
-      <button className="ai-fab" aria-label="Ask the PaySphere helper" onClick={() => setHelperOpen(true)}><Icon name="spark" /><span>Ask AI</span></button>
-      {helperOpen && <Assistant me={me} history={history} people={people} close={() => setHelperOpen(false)} go={{
-        scan: () => setScanning(true), send: () => setSending(true), balance: () => setBalanceFor(linked[0]),
-        history: () => go('history'), profile: () => go('profile'), rewards: () => go('rewards'), bills: () => setBillsOpen(true),
-        money: setMoney, transfer: setTransfer, pay: payPerson, person: setPerson, myQr: () => setQrOpen(true),
-      }} />}
       {qrOpen && <Sheet title="My QR code" close={() => setQrOpen(false)}><MyQr upiId={me.upiId} name={me.name} /></Sheet>}
       <nav className="dock">
         {[['home', 'home', 'Home'], ['history', 'activity', 'Activity']].map(([t, icon, label]) => (
@@ -393,18 +382,16 @@ function Balance({ token, account, logout, close }) {
     run(async () => setBalance((await api('/upi/balance', { token, body: { accountId: account.id, pin } })).balancePaise));
   };
   return (
-    <div className="sheet">
-      <form className="card" onSubmit={submit}>
-        <h2>{account.bankName} •••• {account.last4}</h2>
+    <Sheet title={`${account.bankName} •••• ${account.last4}`} close={close}>
+      <form className="stack" onSubmit={submit}>
         {balance === null ? (
           <>
             <input name="pin" type="password" inputMode="numeric" pattern="\d{6}" placeholder="Enter UPI PIN" required autoFocus />
             {error && <p className="error">{error}</p>}
             <button>Check balance</button>
           </>
-        ) : <p className="balance">{rupees(balance)}</p>}
-        <button type="button" className="ghost" onClick={close}>Close</button>
+        ) : <p className="balance center">{rupees(balance)}</p>}
       </form>
-    </div>
+    </Sheet>
   );
 }

@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useState } from 'react';
-import { api, rupees, useRun, formData, Header } from '../lib/ui.jsx';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { api, rupees, useRun, formData } from '../lib/ui.jsx';
+import { Logo } from '../components/Shell.jsx';
 import StatementView from '../components/StatementView.jsx';
 
 export default function Admin() {
@@ -18,16 +19,19 @@ function Login({ onLogin }) {
     run(async () => onLogin(await api('/admin/login', { body })));
   };
   return (
-    <main>
-      <Header title="Bank staff" />
-      <form className="card" onSubmit={submit}>
-        <h2>Staff log in</h2>
-        <input name="username" placeholder="Staff username" required />
-        <input name="password" type="password" placeholder="Password" required />
-        {error && <p className="error">{error}</p>}
-        <button>Log in</button>
-      </form>
-    </main>
+    <div className="staff-login-wrap">
+      <div className="staff-login-card">
+        <div className="bar"><Logo /><span className="role-pill">Staff</span></div>
+        <form className="card" onSubmit={submit}>
+          <h2>Bank staff sign in</h2>
+          <p className="muted">Authorized bank employees and managers only.</p>
+          <label className="field">Username<input name="username" placeholder="Staff username" autoComplete="username" required /></label>
+          <label className="field">Password<input name="password" type="password" placeholder="Password" autoComplete="current-password" required /></label>
+          {error && <p className="error">{error}</p>}
+          <button className="full-btn">Log in</button>
+        </form>
+      </div>
+    </div>
   );
 }
 
@@ -39,6 +43,9 @@ function Dashboard({ token, role, logout }) {
   const [audit, setAudit] = useState([]);
   const [reports, setReports] = useState([]);
   const [editingCustomer, setEditingCustomer] = useState(null);
+  const [editMerchant, setEditMerchant] = useState(false);
+  const [notice, setNotice] = useState('');
+  const editRef = useRef(null);
   const [tab, setTab] = useState('requests');
   const [query, setQuery] = useState('');
   const [statement, setStatement] = useState(null);
@@ -72,15 +79,38 @@ function Dashboard({ token, role, logout }) {
 
   const openAdminTab = (next) => {
     setTab(next);
+    setQuery('');
+    setNotice('');
+    if (next !== 'customers') setEditingCustomer(null);
     if (next === 'staff') run(async () => setStaff(await api('/admin/staff', { token })));
     if (next === 'audit') run(async () => setAudit(await api('/admin/audit', { token })));
     if (next === 'reports') run(async () => setReports(await api('/admin/reports/daily?days=14', { token })));
   };
+  const startEdit = (customer) => {
+    setNotice('');
+    setEditingCustomer(customer);
+    setEditMerchant(Boolean(customer.isMerchant));
+    requestAnimationFrame(() => editRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+  };
   const saveCustomer = (e) => {
     const values = formData(e);
     run(async () => {
-      await api(`/admin/customers/${editingCustomer.id}/update`, { token, body: values });
-      setEditingCustomer(null); await load();
+      setNotice('');
+      await api(`/admin/customers/${editingCustomer.id}/update`, {
+        token,
+        body: {
+          name: values.name,
+          mobile: values.mobile,
+          email: values.email || '',
+          dob: values.dob || '',
+          isMerchant: editMerchant,
+          merchantCategory: editMerchant ? (values.merchantCategory || '') : '',
+          merchantDescription: editMerchant ? (values.merchantDescription || '') : '',
+        },
+      });
+      setEditingCustomer(null);
+      setNotice(`Updated ${values.name}`);
+      await load();
     });
   };
   const createStaff = (e) => {
@@ -95,28 +125,38 @@ function Dashboard({ token, role, logout }) {
   const pending = deposits.filter((d) => d.status === 'pending').length;
   const shown = accounts.filter((a) =>
     `${a.customer?.name} ${a.customer?.mobile} ${a.accountNumber}`.toLowerCase().includes(query.toLowerCase()));
-  const shownCustomers = customers.filter((c) => `${c.name} ${c.mobile}`.toLowerCase().includes(query.toLowerCase()));
+  const shownCustomers = customers.filter((c) => `${c.name} ${c.mobile} ${c.email || ''}`.toLowerCase().includes(query.toLowerCase()));
 
   return (
-    <main className="bank-app wide">
-      <Header title={`Bank ${role}`} logout={logout} />
-      <div className="stat-row">
-        <div className="stat"><small>Accounts</small><b>{accounts.length}</b></div>
-        <div className="stat"><small>Total deposits held</small><b>{rupees(accounts.reduce((s, a) => s + a.balancePaise, 0))}</b></div>
-        <div className="stat"><small>Pending requests</small><b>{pending}</b></div>
+    <div className="bank-portal">
+      <div className="bank-topbar">
+        <div className="bank-topbar-inner">
+          <div className="bar"><Logo /><span className="role-pill">{role}</span></div>
+          <div className="bank-topbar-actions">
+            <button type="button" className="ghost sm-btn" onClick={() => run(load)}>Refresh</button>
+            <button type="button" className="ghost sm-btn" onClick={() => run(async () => { await api('/admin/logout-all', { token, body: {} }); logout(); })}>Log out all</button>
+            <button type="button" className="ghost sm-btn" onClick={logout}>Log out</button>
+          </div>
+        </div>
       </div>
-      <div className="tabs">
-        <button className={tab === 'requests' ? 'on' : ''} onClick={() => openAdminTab('requests')}>Deposit requests</button>
-        <button className={tab === 'accounts' ? 'on' : ''} onClick={() => openAdminTab('accounts')}>Accounts</button>
-        <button className={tab === 'customers' ? 'on' : ''} onClick={() => openAdminTab('customers')}>Customers</button>
-        <button className={tab === 'reports' ? 'on' : ''} onClick={() => openAdminTab('reports')}>Daily reports</button>
-        {role === 'manager' && <>
-          <button className={tab === 'staff' ? 'on' : ''} onClick={() => openAdminTab('staff')}>Staff</button>
-          <button className={tab === 'audit' ? 'on' : ''} onClick={() => openAdminTab('audit')}>Audit log</button>
-        </>}
-        <button onClick={() => run(load)}>↻ Refresh</button>
-      </div>
-      {error && <p className="error">{error}</p>}
+
+      <main className="bank-app bank-wide">
+        <div className="stat-row">
+          <div className="stat"><small>Accounts</small><b>{accounts.length}</b></div>
+          <div className="stat"><small>Total deposits held</small><b>{rupees(accounts.reduce((s, a) => s + a.balancePaise, 0))}</b></div>
+          <div className="stat"><small>Pending requests</small><b>{pending}</b></div>
+        </div>
+        <div className="bank-tabs" role="tablist" aria-label="Staff sections">
+          <button type="button" role="tab" aria-selected={tab === 'requests'} className={tab === 'requests' ? 'on' : ''} onClick={() => openAdminTab('requests')}>Deposit requests</button>
+          <button type="button" role="tab" aria-selected={tab === 'accounts'} className={tab === 'accounts' ? 'on' : ''} onClick={() => openAdminTab('accounts')}>Accounts</button>
+          <button type="button" role="tab" aria-selected={tab === 'customers'} className={tab === 'customers' ? 'on' : ''} onClick={() => openAdminTab('customers')}>Customers</button>
+          <button type="button" role="tab" aria-selected={tab === 'reports'} className={tab === 'reports' ? 'on' : ''} onClick={() => openAdminTab('reports')}>Daily reports</button>
+          {role === 'manager' && <>
+            <button type="button" role="tab" aria-selected={tab === 'staff'} className={tab === 'staff' ? 'on' : ''} onClick={() => openAdminTab('staff')}>Staff</button>
+            <button type="button" role="tab" aria-selected={tab === 'audit'} className={tab === 'audit' ? 'on' : ''} onClick={() => openAdminTab('audit')}>Audit log</button>
+          </>}
+        </div>
+        {error && <p className="error">{error}</p>}
 
       {tab === 'requests' && (
         <>
@@ -133,16 +173,18 @@ function Dashboard({ token, role, logout }) {
           <section className="card">
             <h2>Deposit requests</h2>
             {deposits.length === 0 && <p className="muted">None yet</p>}
-            <ul>{deposits.map((d) => (
+            <ul className="admin-list">{deposits.map((d) => (
               <li key={d._id}>
                 <span><b>{rupees(d.amountPaise)}</b><small>A/C {d.account?.accountNumber} · {new Date(d.createdAt).toLocaleString('en-IN')}</small></span>
-                <span className={`badge ${d.status === 'approved' ? 'ok' : d.status === 'rejected' ? 'bad' : ''}`}>{d.status}</span>
-                {role === 'manager' && d.status === 'pending' && (
-                  <span>
-                    <button onClick={() => post(`/admin/deposits/${d._id}/approve`)}>Approve</button>
-                    <button className="ghost" onClick={() => post(`/admin/deposits/${d._id}/reject`)}>Reject</button>
-                  </span>
-                )}
+                <span className="row-actions">
+                  <span className={`badge ${d.status === 'approved' ? 'ok' : d.status === 'rejected' ? 'bad' : ''}`}>{d.status}</span>
+                  {role === 'manager' && d.status === 'pending' && (
+                    <>
+                      <button type="button" className="sm-btn" onClick={() => post(`/admin/deposits/${d._id}/approve`)}>Approve</button>
+                      <button type="button" className="ghost sm-btn" onClick={() => post(`/admin/deposits/${d._id}/reject`)}>Reject</button>
+                    </>
+                  )}
+                </span>
               </li>))}</ul>
           </section>
         </>
@@ -174,16 +216,50 @@ function Dashboard({ token, role, logout }) {
       {tab === 'customers' && (
         <section className="card admin-panel">
           <div className="bar"><h2>Customers</h2><span className="badge">{customers.length}</span></div>
-          <input className="search" placeholder="Search customer name or mobile" value={query} onChange={(e) => setQuery(e.target.value)} />
-          <div className="table-wrap"><table><thead><tr><th>Name</th><th>Mobile</th><th>Accounts</th><th>Joined</th>{role === 'manager' && <th>Action</th>}</tr></thead>
-            <tbody>{shownCustomers.map((c) => <tr key={c.id}><td>{c.name}{c.isMerchant && <small className="badge">Merchant</small>}</td><td>{c.mobile}</td><td>{c.accountCount}</td><td>{new Date(c.createdAt).toLocaleDateString('en-IN')}</td>{role === 'manager' && <td><button className="ghost" onClick={() => setEditingCustomer(c)}>Edit</button></td>}</tr>)}</tbody>
+          {notice && <p className="notice">{notice}</p>}
+          {editingCustomer && (
+            <form key={editingCustomer.id} ref={editRef} className="card edit-customer" onSubmit={saveCustomer}>
+              <div className="bar">
+                <h2>Edit customer · {editingCustomer.name}</h2>
+                <button type="button" className="ghost sm-btn" onClick={() => setEditingCustomer(null)}>Cancel</button>
+              </div>
+              <div className="edit-customer-grid">
+                <label>Name<input name="name" defaultValue={editingCustomer.name} maxLength={80} required autoFocus /></label>
+                <label>Mobile<input name="mobile" defaultValue={editingCustomer.mobile} inputMode="numeric" pattern="\d{10}" required /></label>
+                <label>Email (UPI login)<input name="email" type="email" defaultValue={editingCustomer.email || ''} placeholder="you@example.com" /></label>
+                <label>Date of birth (18+)<input name="dob" type="date" min="1900-01-01" max={new Date().toISOString().slice(0, 10)} defaultValue={editingCustomer.dob || ''} /></label>
+              </div>
+              <label className="merchant-toggle">
+                <input type="checkbox" checked={editMerchant} onChange={(e) => setEditMerchant(e.target.checked)} />
+                <span>Merchant account</span>
+              </label>
+              {editMerchant && (
+                <div className="edit-customer-grid">
+                  <label>Merchant category<input name="merchantCategory" defaultValue={editingCustomer.merchantCategory || ''} maxLength={40} placeholder="e.g. Cafe, Groceries" /></label>
+                  <label>Merchant description<input name="merchantDescription" defaultValue={editingCustomer.merchantDescription || ''} maxLength={120} placeholder="Short shop description" /></label>
+                </div>
+              )}
+              <div className="actions">
+                <button>Save customer</button>
+                <button type="button" className="ghost" onClick={() => setEditingCustomer(null)}>Close</button>
+              </div>
+              <small className="muted">Changing mobile or email signs out the customer’s active sessions immediately.</small>
+            </form>
+          )}
+          <input className="search" placeholder="Search customer name, mobile or email" value={query} onChange={(e) => setQuery(e.target.value)} />
+          <div className="table-wrap"><table><thead><tr><th>Name</th><th>Mobile</th><th>Email</th><th>DOB</th><th>Accounts</th><th>Joined</th>{role === 'manager' && <th>Action</th>}</tr></thead>
+            <tbody>{shownCustomers.map((c) => (
+              <tr key={c.id}>
+                <td>{c.name}{c.isMerchant && <small className="badge">Merchant</small>}</td>
+                <td>{c.mobile}</td>
+                <td className="email-cell" title={c.email || ''}>{c.email || '—'}</td>
+                <td>{c.dob || '—'}</td>
+                <td>{c.accountCount}</td>
+                <td>{new Date(c.createdAt).toLocaleDateString('en-IN')}</td>
+                {role === 'manager' && <td><button type="button" className="ghost sm-btn" onClick={() => startEdit(c)}>Edit</button></td>}
+              </tr>
+            ))}</tbody>
           </table></div>
-          {editingCustomer && <form className="card edit-customer" onSubmit={saveCustomer}>
-            <div className="bar"><h2>Edit customer</h2><button type="button" className="ghost" onClick={() => setEditingCustomer(null)}>Close</button></div>
-            <label>Name<input name="name" defaultValue={editingCustomer.name} maxLength={80} required /></label>
-            <label>Mobile<input name="mobile" defaultValue={editingCustomer.mobile} inputMode="numeric" pattern="\d{10}" required /></label>
-            <button>Save customer</button>
-          </form>}
         </section>
       )}
       {tab === 'reports' && (
@@ -213,7 +289,8 @@ function Dashboard({ token, role, logout }) {
           </li>)}</ul>}
         </section>
       )}
-      {statement && <StatementView {...statement} close={() => setStatement(null)} />}
-    </main>
+        {statement && <StatementView {...statement} close={() => setStatement(null)} />}
+      </main>
+    </div>
   );
 }

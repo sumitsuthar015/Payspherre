@@ -1,6 +1,6 @@
 import { ResultMark, CountUp } from '../components/Result.jsx';
 import { useState } from 'react';
-import { api, rupees, useRun, formData } from '../lib/ui.jsx';
+import { api, rupees, useRun, formData, newRequestId } from '../lib/ui.jsx';
 
 // type is "self" (between own accounts) or "bank" (account number + IFSC)
 export default function Transfer({ token, type, accounts, logout, close }) {
@@ -19,7 +19,7 @@ export default function Transfer({ token, type, accounts, logout, close }) {
       const name = self
         ? label(accounts.find((a) => a.id === fields.toAccountId))
         : (await api('/upi/bank-lookup', { token, body: fields })).name;
-      setOrder({ name, body: { ...fields, accountId: from, amountPaise: Math.round(Number(amount) * 100), requestId: `${Date.now()}-${Math.random()}` } });
+      setOrder({ name, body: { ...fields, accountId: from, amountPaise: Math.round(Number(amount) * 100), requestId: newRequestId() } });
     });
   };
   const confirm = (e) => {

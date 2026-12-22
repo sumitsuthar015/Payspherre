@@ -28,6 +28,11 @@ async function request(base, path, { token, body } = {}) {
 }
 
 test('admin endpoints enforce roles before handling requests', async (t) => {
+  t.mock.method(modelModule.Staff, 'findById', (id) => {
+    const p = Promise.resolve({ id, tokenVersion: 0 });
+    p.select = () => p;
+    return p;
+  });
   const base = await serve(t);
   const employee = sign('employee-test-id', 'employee');
   const anonymous = await request(base, '/admin/audit');
@@ -66,7 +71,7 @@ test('API payment debits and credits accounts in a database transaction', { skip
   const employee = await Staff.create({ username: 'test-employee', role: 'employee', passwordHash: await bcryptModule.default.hash('employee-pass-123', 4) });
   const manager = await Staff.create({ username: 'test-manager', role: 'manager', passwordHash: await bcryptModule.default.hash('manager-pass-123', 4) });
   const openCustomer = async (name, mobile, email) => {
-    const registered = await request(base, '/bank/register', { body: { name, mobile, email, password: 'customer-pass-123' } });
+    const registered = await request(base, '/bank/register', { body: { name, mobile, email, dob: '1995-06-15', password: 'customer-pass-123' } });
     assert.equal(registered.status, 201);
     const accountResult = await request(base, '/bank/accounts', { token: registered.data.token, body: { bankCode: 'SAHY' } });
     assert.equal(accountResult.status, 201);

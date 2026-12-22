@@ -36,8 +36,24 @@ appLock.post('/unlock', allow('upi-lock'), async (req, res) => {
   const customer = await withHash(req.user.id);
   if (!customer.appPinHash || customer.appPinVersion !== req.user.v)
     throw new HttpError(401, 'The app PIN changed. Please log in with your email again');
-  await checkPin(customer, str(req.body.pin, 'PIN'));
-  res.json({ token: sign(customer.id, 'upi') });
+  try {
+    await checkPin(customer, str(req.body.pin, 'PIN'));
+  } catch (error) {
+    // A stolen lock token must not be guessable slowly: 15 wrong PINs in a day cancel it and need the email OTP again
+    if (error.status === 401) {
+      const total = await redis.incr(`app-pin-day:${customer.id}`);
+      if (total === 1) await redis.expire(`app-pin-day:${customer.id}`, 86400);
+      if (total >= 15) {
+        customer.appPinVersion += 1;
+        await customer.save();
+        await redis.del(`app-pin-day:${customer.id}`);
+        throw new HttpError(401, 'Too many wrong PINs. Please log in with your email again');
+      }
+    }
+    throw error;
+  }
+  await redis.del(`app-pin-day:${customer.id}`);
+  res.json({ token: sign(customer.id, 'upi', customer.tokenVersion ?? 0) });
 });
 
 appLock.post('/set', allow('upi'), async (req, res) => {

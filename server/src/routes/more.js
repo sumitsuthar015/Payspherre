@@ -1,11 +1,11 @@
 // Self transfer, pay to bank account, statement, people and messages
 import { Router } from 'express';
 import mongoose from 'mongoose';
-import { UpiProfile, Payment, Message, MoneyRequest, Notification } from '../models/index.js';
+import { Customer, UpiProfile, Payment, Message, MoneyRequest, Notification } from '../models/index.js';
 import { allow, str, HttpError } from '../middleware/auth.js';
 import { attempt } from '../middleware/rateLimit.js';
 import { isValidPaise } from '../utils/lib.js';
-import { checkPin, send, settle } from './pay.js';
+import { assertDailyLimit, checkPin, send, settle } from './pay.js';
 import * as bankService from '../services/bankService.js';
 
 export const more = Router();
@@ -87,10 +87,17 @@ more.get('/people', allow('upi'), async (req, res) => {
     ...payments.map((p) => ({ id: String(String(p.payer) === me ? p.payee : p.payer), at: p.createdAt })),
     ...messages.map((m) => ({ id: String(String(m.from) === me ? m.to : m.from), at: m.createdAt })),
   ].sort((a, b) => b.at - a.at);
+  const ids = [...new Set(contacts.map((c) => c.id))];
+  const [profiles, customers] = ids.length ? await Promise.all([
+    UpiProfile.find({ customer: { $in: ids } }).select('customer upiId'),
+    Customer.find({ _id: { $in: ids } }).select('name'),
+  ]) : [[], []];
+  const profileById = new Map(profiles.map((p) => [String(p.customer), p.upiId]));
+  const nameById = new Map(customers.map((c) => [c.id, c.name]));
   const people = [];
-  for (const id of new Set(contacts.map((c) => c.id))) {
-    const profile = await UpiProfile.findOne({ customer: id });
-    if (profile) people.push({ upiId: profile.upiId, name: (await bankService.getCustomer(id)).name });
+  for (const id of ids) {
+    const upiId = profileById.get(id);
+    if (upiId) people.push({ upiId, name: nameById.get(id) || 'PaySphere user' });
     if (people.length === 8) break;
   }
   res.json(people);
@@ -163,15 +170,21 @@ more.post('/requests/split', allow('upi'), async (req, res) => {
 more.get('/requests', allow('upi'), async (req, res) => {
   const me = req.user.id;
   const rows = await MoneyRequest.find({ $or: [{ from: me }, { to: me }] }).sort({ createdAt: -1 }).limit(100);
-  const items = await Promise.all(rows.map(async (r) => {
+  const peerIds = [...new Set(rows.map((r) => String(String(r.from) === me ? r.to : r.from)))];
+  const [profiles, customers] = peerIds.length ? await Promise.all([
+    UpiProfile.find({ customer: { $in: peerIds } }).select('customer upiId'),
+    Customer.find({ _id: { $in: peerIds } }).select('name'),
+  ]) : [[], []];
+  const upiById = new Map(profiles.map((p) => [String(p.customer), p.upiId]));
+  const nameById = new Map(customers.map((c) => [c.id, c.name]));
+  res.json(rows.map((r) => {
     const outgoing = String(r.from) === me;
-    const peerId = outgoing ? r.to : r.from;
-    const [profile, customer] = await Promise.all([
-      UpiProfile.findOne({ customer: peerId }).select('upiId'), bankService.getCustomer(peerId),
-    ]);
-    return { id: r.id, outgoing, status: r.status, amountPaise: r.amountPaise, note: r.note, splitGroup: r.splitGroup, at: r.createdAt, name: customer?.name || 'PaySphere user', upiId: profile?.upiId || '' };
+    const peerId = String(outgoing ? r.to : r.from);
+    return {
+      id: r.id, outgoing, status: r.status, amountPaise: r.amountPaise, note: r.note,
+      splitGroup: r.splitGroup, at: r.createdAt, name: nameById.get(peerId) || 'PaySphere user', upiId: upiById.get(peerId) || '',
+    };
   }));
-  res.json(items);
 });
 
 more.post('/requests/:id/respond', allow('upi'), async (req, res) => {
@@ -200,13 +213,7 @@ more.post('/requests/:id/respond', allow('upi'), async (req, res) => {
     const locked = await MoneyRequest.findOneAndUpdate(
       { _id: request.id, to: req.user.id, status: 'pending' }, { status: 'accepted' }, { session, new: true });
     if (!locked) throw new HttpError(409, 'This request was already answered');
-    const IST = 330 * 60_000;
-    const midnight = new Date(Math.floor((Date.now() + IST) / 86_400_000) * 86_400_000 - IST);
-    const [today] = await Payment.aggregate([
-      { $match: { payer: new mongoose.Types.ObjectId(req.user.id), status: 'success', self: { $ne: true }, createdAt: { $gte: midnight } } },
-      { $group: { _id: null, total: { $sum: '$amountPaise' } } },
-    ]).session(session);
-    if ((today?.total ?? 0) + request.amountPaise > 10_000_000) throw new HttpError(409, 'Daily limit of Rs 1,00,000 exceeded');
+    await assertDailyLimit(req.user.id, request.amountPaise, session);
     await bankService.transfer({
       fromId: accountId, toId: requester.links[0].account, amountPaise: request.amountPaise,
       fromNote: `Request paid to ${requesterName}`, toNote: `Request received from ${actorName}`,

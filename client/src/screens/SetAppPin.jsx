@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import { api, useRun } from '../lib/ui.jsx';
 import PinInput from '../components/PinInput.jsx';
+import Icon from '../components/Icon.jsx';
+import { Logo } from '../components/Shell.jsx';
 
 // Sets the 4-digit app PIN. With "onLater" it is shown as a full page right after login.
 export default function SetAppPin({ token, logout, onDone, onLater }) {
@@ -26,9 +28,9 @@ export default function SetAppPin({ token, logout, onDone, onLater }) {
   if (!onLater) return form;
   return (
     <>
-      <div className="top"><b className="brand"><i>◎</i>PaySphere</b></div>
+      <div className="top"><b className="brand"><Logo /></b></div>
       <div className="body lock-screen">
-        <div className="mark ok"><span aria-hidden="true">🔒</span></div>
+        <div className="mark ok"><Icon name="lock" /></div>
         <h2>Protect your app</h2>
         <p className="muted">Set a 4-digit PIN. It will be asked whenever the app opens, so nobody else can see your details. You can also do this later in Profile.</p>
         {form}

@@ -8,6 +8,14 @@ for (const k of ['MONGO_URI', 'REDIS_URL', 'SESSION_SECRET']) {
   if (!process.env[k]) throw new Error(`Set ${k} in .env`);
 }
 
+if (process.env.NODE_ENV === 'production' && process.env.SESSION_SECRET.length < 32) throw new Error('SESSION_SECRET must be at least 32 characters');
+if (process.env.NODE_ENV === 'production' && !process.env.REDIS_URL.startsWith('rediss://')) {
+  console.warn('Warning: REDIS_URL does not use TLS (rediss://). Use TLS for Redis in production.');
+}
+if (process.env.NODE_ENV === 'production' && !process.env.APP_PIN_PEPPER) {
+  console.warn('Warning: APP_PIN_PEPPER is not set; falling back to SESSION_SECRET for app PIN hashes.');
+}
+
 await mongoose.connect(process.env.MONGO_URI, { dbName: 'paysphere' });
 await redis.connect();
 startRealtime();

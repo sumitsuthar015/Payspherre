@@ -38,6 +38,13 @@ export const formData = (e) => {
   return Object.fromEntries(new FormData(e.target));
 };
 
+export const newRequestId = () => {
+  if (typeof crypto?.randomUUID === 'function') return crypto.randomUUID();
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+};
+
 export const Header = ({ title, logout }) => (
   <header>
     <strong>{title}</strong>

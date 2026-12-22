@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import mongoose from 'mongoose';
 import { randomInt } from 'node:crypto';
-import { Payment, UpiProfile } from '../models/index.js';
+import { Payment, UpiProfile, Notification } from '../models/index.js';
 import { allow, HttpError } from '../middleware/auth.js';
 import * as bankService from '../services/bankService.js';
 
@@ -27,6 +27,10 @@ rewards.post('/rewards/:id/claim', allow('upi'), async (req, res) => {
       { rewardPaise }, { session, new: true });
     if (!p) throw new HttpError(409, 'This card is not available');
     await bankService.credit({ toId: profile.links[0].account, amountPaise: rewardPaise, note: 'PaySphere cashback' }, session);
+    await Notification.create([{
+      user: req.user.id, actor: req.user.id, type: 'reward',
+      title: 'Cashback credited', body: 'Your PaySphere scratch card reward was added to your account', payment: p.id,
+    }], { session });
   });
   res.json({ rewardPaise });
 });

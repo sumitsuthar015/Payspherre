@@ -6,6 +6,7 @@ import { Customer, Account, Ledger, UpiProfile, Payment } from '../models/index.
 import { newCard, newAccountNumber, ifscFor, makeUpiId, isPin } from '../utils/lib.js';
 
 const { DEMO_PASSWORD, DEMO_PIN, MONGO_URI } = process.env;
+if (process.env.NODE_ENV === 'production') throw new Error('Refusing to run demo data script in production');
 if (!DEMO_PASSWORD || DEMO_PASSWORD.length < 8) throw new Error('Set DEMO_PASSWORD (8+ characters) in .env');
 if (!isPin(DEMO_PIN)) throw new Error('Set DEMO_PIN (6 digits) in .env');
 
@@ -33,7 +34,7 @@ for (const [name, mobile, bankCode, rupees] of PEOPLE) {
   }
   const card = newCard();
   const email = `demo${mobile}@example.test`;
-  const customer = await Customer.create({ name, mobile, email, passwordHash: await bcrypt.hash(DEMO_PASSWORD, 10) });
+  const customer = await Customer.create({ name, mobile, email, dob: new Date('1995-06-15T00:00:00Z'), passwordHash: await bcrypt.hash(DEMO_PASSWORD, 10) });
   const account = await Account.create({
     customer: customer.id, bankCode, ifsc: ifscFor(bankCode), accountNumber: newAccountNumber(), balancePaise: rupees * 100,
     card: { number: card.number, expiry: card.expiry, cvvHash: await bcrypt.hash(card.cvv, 10) },
@@ -71,7 +72,7 @@ if (made.length === PEOPLE.length) {
 
 for (const [name, mobile, bankCode, category, description] of MERCHANTS) {
   let customer = await Customer.findOne({ mobile });
-  if (!customer) customer = await Customer.create({ name, mobile, email: `demo${mobile}@example.test`, passwordHash: await bcrypt.hash(DEMO_PASSWORD, 10) });
+  if (!customer) customer = await Customer.create({ name, mobile, email: `demo${mobile}@example.test`, dob: new Date('1995-06-15T00:00:00Z'), passwordHash: await bcrypt.hash(DEMO_PASSWORD, 10) });
   else if (!customer.email) { customer.email = `demo${mobile}@example.test`; await customer.save(); }
   await Customer.updateOne({ _id: customer.id }, { $set: { name, isMerchant: true, merchantCategory: category, merchantDescription: description } });
   customer.name = name;

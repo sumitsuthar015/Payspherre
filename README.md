@@ -185,9 +185,9 @@ Amounts are whole numbers in paise (Rs 1 = 100).
 
 | Area | Routes |
 |---|---|
-| Bank | `GET /bank/banks`, `POST /bank/register`, `POST /bank/login`, `GET /bank/me`, `POST /bank/email`, `GET, POST /bank/accounts`, `GET /bank/accounts/:id/statement`, `GET, POST /bank/fds`, `POST /bank/fds/:id/close` |
-| Staff | `POST /admin/login`, `GET /admin/accounts`, `GET /admin/accounts/:id/statement`, `GET, POST /admin/deposits`, `POST /admin/deposits/:id/approve`, `POST /admin/deposits/:id/reject`, `POST /admin/accounts/:id/status`, `GET /admin/customers`, `POST /admin/customers/:id/update`, `GET /admin/reports/daily`, `GET, POST /admin/staff`, `GET /admin/audit` |
-| UPI access | `POST /upi/otp`, `POST /upi/verify`, `GET /upi/me`, `GET /upi/merchants`, `POST /upi/link`, `POST /upi/primary`, `POST /upi/balance`, `POST /upi/statement`, `POST /upi/pin/change`, `POST /upi/pin/reset` |
+| Bank | `GET /bank/banks`, `POST /bank/register`, `POST /bank/login`, `POST /bank/logout-all`, `GET /bank/me`, `POST /bank/dob`, `POST /bank/email/otp`, `POST /bank/email`, `GET, POST /bank/accounts`, `GET /bank/accounts/:id/statement`, `GET, POST /bank/fds`, `POST /bank/fds/:id/close` |
+| Staff | `POST /admin/login`, `POST /admin/logout-all`, `GET /admin/accounts`, `GET /admin/accounts/:id/statement`, `GET, POST /admin/deposits`, `POST /admin/deposits/:id/approve`, `POST /admin/deposits/:id/reject`, `POST /admin/accounts/:id/status`, `GET /admin/customers`, `POST /admin/customers/:id/update`, `GET /admin/reports/daily`, `GET, POST /admin/staff`, `GET /admin/audit` |
+| UPI access | `POST /upi/otp`, `POST /upi/verify`, `POST /upi/logout-all`, `GET /upi/me`, `GET /upi/merchants`, `POST /upi/link`, `POST /upi/primary`, `POST /upi/balance`, `POST /upi/statement`, `POST /upi/pin/change`, `POST /upi/pin/reset`, `POST /upi/app-pin/{unlock,set,change,remove}` |
 | Payments | `POST /upi/lookup`, `POST /upi/pay`, `POST /upi/bank-lookup`, `POST /upi/bank-pay`, `POST /upi/self`, `GET /upi/billers`, `POST /upi/bill-fetch`, `POST /upi/bill`, `GET /upi/history`, `GET, POST /upi/scheduled-payments`, `POST /upi/scheduled-payments/:id/cancel` |
 | Rewards | `GET /upi/rewards`, `POST /upi/rewards/:id/claim` |
 | People and chat | `GET /upi/people`, `GET, POST /upi/chat/:upiId` |
@@ -234,19 +234,13 @@ Never commit `.env` files. If a secret is ever shared, replace it.
 - Routes: `/api/upi/app-pin/{unlock,set,change,remove}`; `/api/upi/verify` may return `lockToken`; `/api/upi/me` returns `appPinSet`.
 - Stored as hashes: staff/customer passwords, UPI PIN, CVV, OTP, app PIN. Card number, account number, email, mobile and balances are NOT hashed because the app must show them back (Atlas encrypts disk at rest).
 
-## Aurora look, scan dock and PaySphere Helper
-
-- `client/src/styles/aurora.css` is the whole look: cream, mint green and black (palette from the chosen design) with animations and button ripples. Light is the default; Dark and System are in Profile → App settings.
-- The bottom dock has the glowing **Scan** button in the middle (opens the QR scanner).
-- **Ask AI** button (bottom right) opens the helper chat. It is a built-in, keyword-based helper in `client/src/lib/assistant.js` (free, offline, nothing is sent anywhere). It explains payments/safety, summarises spending and recent transactions from the user's own history, and can open screens (scanner, bills, profile…). To teach it more answers, add rules in that file.
-
-## Figma design (current UI)
-The `/upi` app uses the Figma Make design: sage canvas, pine and mint colours, Manrope + DM Sans fonts, orbit hero card. On desktop (≥1024px) there is a left sidebar (Overview, Send Money, Bills & Recharges, Activity, Rewards, Bank Accounts, Settings, Help & Support); on phones the bottom dock with the centre Scan button is used. All screens still use the real API. Styles: `client/src/styles/aurora.css` (bottom section), layout: `client/src/components/Shell.jsx`.
-
-## Animations and mascots
-- `components/Mascots.jsx`: animated SVG cat, dog, house and car (+ confetti) used on Home ("Home & car" scene, tap the house/car for bills), lock screen, helper chat and result screens.
-- `components/Result.jsx`: payment/bill/transfer result with drawn tick, rings, confetti, count-up amount and a cheering dog (cat on failure).
-- Rewards: tapping a scratch card plays a scratch + peel + count-up reveal (`Reveal` in `screens/Rewards.jsx`).
+## Slate & Cobalt design (current UI)
+PaySphere uses a unified **Slate & Cobalt** design across Customer Bank (`/`), Bank Staff (`/admin`), and UPI (`/upi`):
+- Typography: `Plus Jakarta Sans` (display), `Inter` (UI/body), `JetBrains Mono` (account numbers & UPI IDs), loaded in `client/index.html`.
+- Tokens: `client/src/styles/style.css` defines shared light and dark mode variables, cards, buttons, forms, tables, and badges.
+- Responsive UPI layout: `client/src/styles/upi.css` renders a full sidebar dashboard on desktop (≥1024px) and a 5-slot bottom dock with a centered **Scan** button on phones.
+- Modals: `client/src/components/Sheet.jsx` and the reward reveal in `client/src/screens/Rewards.jsx` use native `<dialog>` elements with Escape dismissal, focus handling, and scroll containment.
+- Clean feedback: `components/Result.jsx` uses a minimal animated status mark and count-up amount without mascots or confetti.
 
 ## Two apps: customers and bank staff
 One `client` folder builds two separate installable apps (PWA):

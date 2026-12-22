@@ -1,6 +1,6 @@
 import { ResultMark, CountUp } from '../components/Result.jsx';
 import { useEffect, useState } from 'react';
-import { api, rupees, useRun, formData } from '../lib/ui.jsx';
+import { api, rupees, useRun, formData, newRequestId } from '../lib/ui.jsx';
 import Icon from '../components/Icon.jsx';
 
 // "preset" comes from the bills screen and skips the steps already chosen there
@@ -21,7 +21,7 @@ export default function Bill({ token, type, preset, accounts, logout, close }) {
       const { amountPaise, ...chosen } = preset;
       if (found.mode === 'bill') setBill(await api('/upi/bill-fetch', { token, body: { type, ...chosen } }));
       setDetails(chosen);
-      if (amountPaise && found.mode === 'plan') setOrder({ ...chosen, type, amountPaise, accountId: account, requestId: `${Date.now()}-${Math.random()}` });
+      if (amountPaise && found.mode === 'plan') setOrder({ ...chosen, type, amountPaise, accountId: account, requestId: newRequestId() });
     });
   }, [type]);
 
@@ -33,7 +33,7 @@ export default function Bill({ token, type, preset, accounts, logout, close }) {
       setDetails(chosen);
     });
   };
-  const choose = (amountPaise) => setOrder({ ...details, type, amountPaise, accountId: account, requestId: `${Date.now()}-${Math.random()}` });
+  const choose = (amountPaise) => setOrder({ ...details, type, amountPaise, accountId: account, requestId: newRequestId() });
   const confirm = (e) => {
     const { pin } = formData(e);
     run(async () => {

@@ -3,23 +3,36 @@ import bcrypt from 'bcryptjs';
 import { randomInt } from 'node:crypto';
 import { UpiProfile, Mandate, Customer } from '../models/index.js';
 import { sign, signLock, allow, str, HttpError } from '../middleware/auth.js';
-import { redis } from '../config/redis.js';
-import { attempt } from '../middleware/rateLimit.js';
-import { makeUpiId, isPin, isValidPaise } from '../utils/lib.js';
+import { attempt, checkSecretAttempt, failSecretAttempt, clearSecretAttempt } from '../middleware/rateLimit.js';
+import { makeUpiId, isPin, isValidPaise, isAdult } from '../utils/lib.js';
 import * as bankService from '../services/bankService.js';
 import { checkPin, findPayee } from './pay.js';
 import { nextMandateDate } from '../utils/schedule.js';
-import { issueOtp, verifyOtp } from '../services/otp.js';
+import { issueOtp, verifyOtp, otpDeliveryReady, reserveOtpSlot, releaseOtpSlot } from '../services/otp.js';
+import { sendSecurityAlert } from '../services/email.js';
 
 export const upi = Router();
+const MAX_MANDATES_PER_USER = 20;
 
 upi.post('/otp', async (req, res) => {
   const email = str(req.body.email, 'email').toLowerCase();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new HttpError(400, 'Enter a valid email address');
+  await attempt(`otp-ip:${req.ip}`, 20);
   await attempt(`otp-send:${req.ip}:${email}`, 10);
-  if (!(await bankService.findCustomerByEmail(email)))
-    throw new HttpError(404, 'No profile for this email. Register at the demo bank first');
-  await issueOtp(email);
+  if (!otpDeliveryReady()) throw new HttpError(503, 'Email is not set up. Add the Brevo settings to server/.env');
+  // Reserve cooldown and hourly quota before checking existence so 429s never reveal registered emails
+  await reserveOtpSlot(email);
+  const exists = Boolean(await bankService.findCustomerByEmail(email));
+  if (exists) {
+    try {
+      await issueOtp(email, { skipLimits: true });
+    } catch (error) {
+      await releaseOtpSlot(email);
+      throw error;
+    }
+  } else if (process.env.NODE_ENV === 'production') {
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
   res.json({ sent: true });
 });
 
@@ -31,20 +44,34 @@ upi.post('/verify', async (req, res) => {
   if (!/^\d{6}$/.test(otp) || !(await verifyOtp(email, otp))) throw new HttpError(401, 'Wrong or expired OTP');
   const customer = await bankService.findCustomerByEmail(email);
   if (!customer) throw new HttpError(404, 'No demo bank profile for this email');
-  // A valid email OTP proves who the person is, so "forgot PIN" removes the old app PIN
+  const person = await Customer.findById(customer.id).select('dob');
+  if (!person?.dob) throw new HttpError(403, 'Add your date of birth on the demo bank page first (UPI is for 18+)');
+  if (!isAdult(person.dob)) throw new HttpError(403, 'UPI is only for people aged 18 or older');
+  // A valid email OTP proves who the person is, so "forgot PIN" removes the old app PIN and signs out other sessions
   const lock = await Customer.findById(customer.id).select('+appPinHash');
   let pinReset = false;
   if (lock?.appPinHash && req.body.resetPin === true) {
     lock.appPinHash = undefined;
     lock.appPinVersion += 1;
+    lock.tokenVersion = (lock.tokenVersion ?? 0) + 1;
     await lock.save();
     pinReset = true;
+    await sendSecurityAlert({
+      to: email,
+      subject: 'Your PaySphere app lock PIN was removed',
+      text: 'Your PaySphere 4-digit app lock PIN was removed using an email OTP and all earlier sessions were signed out.\nIf this was not you, secure your email account immediately. (Demo app)',
+    });
   }
   res.json({
-    token: sign(customer.id, 'upi'),
+    token: sign(customer.id, 'upi', lock?.tokenVersion ?? 0),
     ...(lock?.appPinHash && { lockToken: signLock(customer.id, lock.appPinVersion) }),
     ...(pinReset && { pinReset }),
   });
+});
+
+upi.post('/logout-all', allow('upi'), async (req, res) => {
+  await Customer.updateOne({ _id: req.user.id }, { $inc: { tokenVersion: 1, appPinVersion: 1 } });
+  res.json({ ok: true });
 });
 
 upi.get('/me', allow('upi'), async (req, res) => {
@@ -66,11 +93,15 @@ upi.get('/me', allow('upi'), async (req, res) => {
 
 upi.get('/merchants', allow('upi'), async (_req, res) => {
   const merchants = await Customer.find({ isMerchant: true }).select('name merchantCategory merchantDescription').sort({ name: 1 }).limit(100);
-  const rows = await Promise.all(merchants.map(async (merchant) => {
-    const profile = await UpiProfile.findOne({ customer: merchant.id }).select('upiId');
-    return profile && { name: merchant.name, upiId: profile.upiId, category: merchant.merchantCategory, description: merchant.merchantDescription };
-  }));
-  res.json(rows.filter(Boolean));
+  const ids = merchants.map((merchant) => merchant.id);
+  const profiles = ids.length ? await UpiProfile.find({ customer: { $in: ids } }).select('customer upiId') : [];
+  const upiById = new Map(profiles.map((profile) => [String(profile.customer), profile.upiId]));
+  res.json(merchants
+    .map((merchant) => {
+      const upiId = upiById.get(merchant.id);
+      return upiId && { name: merchant.name, upiId, category: merchant.merchantCategory, description: merchant.merchantDescription };
+    })
+    .filter(Boolean));
 });
 
 // Linking again with correct card details resets the PIN
@@ -80,10 +111,12 @@ upi.post('/link', allow('upi'), async (req, res) => {
   const expiry = str(req.body.expiry, 'expiry');
   const { pin } = req.body;
   if (!isPin(pin)) throw new HttpError(400, 'UPI PIN must be 6 digits');
-  await attempt(`card-try:${req.user.id}`, 5);
-  if (!(await bankService.verifyCard(req.user.id, accountId, last6, expiry)))
+  await checkSecretAttempt('card', req.user.id);
+  if (!(await bankService.verifyCard(req.user.id, accountId, last6, expiry))) {
+    await failSecretAttempt('card', req.user.id);
     throw new HttpError(400, 'Card details do not match an active account');
-  await redis.del(`card-try:${req.user.id}`);
+  }
+  await clearSecretAttempt('card', req.user.id);
 
   const customer = await bankService.getCustomer(req.user.id);
   const profile = (await UpiProfile.findOne({ customer: req.user.id })) ?? new UpiProfile({
@@ -105,12 +138,15 @@ upi.post('/pin/change', allow('upi'), async (req, res) => {
   const profile = await UpiProfile.findOne({ customer: req.user.id });
   const link = profile?.links.find((item) => String(item.account) === accountId);
   if (!link) throw new HttpError(404, 'Account is not linked');
-  await attempt(`pin-try:${req.user.id}`, 5);
-  if (!isPin(currentPin) || !(await bcrypt.compare(currentPin, link.pinHash))) throw new HttpError(400, 'Current UPI PIN is incorrect');
+  await checkSecretAttempt('pin', req.user.id);
+  if (!isPin(currentPin) || !(await bcrypt.compare(currentPin, link.pinHash))) {
+    await failSecretAttempt('pin', req.user.id);
+    throw new HttpError(400, 'Current UPI PIN is incorrect');
+  }
   if (await bcrypt.compare(newPin, link.pinHash)) throw new HttpError(400, 'Choose a different PIN');
   link.pinHash = await bcrypt.hash(newPin, 10);
   await profile.save();
-  await redis.del(`pin-try:${req.user.id}`);
+  await clearSecretAttempt('pin', req.user.id);
   res.json({ ok: true });
 });
 
@@ -123,11 +159,14 @@ upi.post('/pin/reset', allow('upi'), async (req, res) => {
   const profile = await UpiProfile.findOne({ customer: req.user.id });
   const link = profile?.links.find((item) => String(item.account) === accountId);
   if (!link) throw new HttpError(404, 'Account is not linked');
-  await attempt(`card-try:${req.user.id}`, 5);
-  if (!(await bankService.verifyCard(req.user.id, accountId, last6, expiry))) throw new HttpError(400, 'Card details do not match an active account');
+  await checkSecretAttempt('card', req.user.id);
+  if (!(await bankService.verifyCard(req.user.id, accountId, last6, expiry))) {
+    await failSecretAttempt('card', req.user.id);
+    throw new HttpError(400, 'Card details do not match an active account');
+  }
   link.pinHash = await bcrypt.hash(newPin, 10);
   await profile.save();
-  await redis.del(`card-try:${req.user.id}`);
+  await clearSecretAttempt('card', req.user.id);
   res.json({ ok: true });
 });
 
@@ -155,6 +194,8 @@ upi.post('/mandates', allow('upi'), async (req, res) => {
   await checkPin(req.user.id, accountId, req.body.pin);
   if (req.body.consent !== true) throw new HttpError(400, 'Confirm the monthly mandate authorization');
   const { profile: payee, name } = await findPayee(to, req.user.id);
+  const existingCount = await Mandate.countDocuments({ owner: req.user.id, status: { $in: ['active', 'paused'] } });
+  if (existingCount >= MAX_MANDATES_PER_USER) throw new HttpError(409, `You can have at most ${MAX_MANDATES_PER_USER} active or paused mandates`);
   const note = typeof req.body.note === 'string' && req.body.note.trim() ? req.body.note.trim().slice(0, 80) : 'Monthly payment';
   const mandate = await Mandate.create({
     owner: req.user.id, account: accountId, payee: payee.customer, payeeName: name, payeeUpi: payee.upiId,
@@ -183,10 +224,12 @@ upi.post('/balance', allow('upi'), async (req, res) => {
   const profile = await UpiProfile.findOne({ customer: req.user.id });
   const link = profile?.links.find((l) => String(l.account) === accountId);
   if (!link) throw new HttpError(404, 'Account is not linked');
-  await attempt(`pin-try:${req.user.id}`, 5);
-  if (!isPin(req.body.pin) || !(await bcrypt.compare(req.body.pin, link.pinHash)))
+  await checkSecretAttempt('pin', req.user.id);
+  if (!isPin(req.body.pin) || !(await bcrypt.compare(req.body.pin, link.pinHash))) {
+    await failSecretAttempt('pin', req.user.id);
     throw new HttpError(400, 'Wrong UPI PIN');
-  await redis.del(`pin-try:${req.user.id}`);
+  }
+  await clearSecretAttempt('pin', req.user.id);
   res.json({ balancePaise: await bankService.getBalance(req.user.id, accountId) });
 });
 

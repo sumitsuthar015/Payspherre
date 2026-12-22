@@ -26,17 +26,24 @@ export async function sendEmail({ to, subject, text, html }) {
     throw new HttpError(503, 'Email service is not reachable. Try again in a minute');
   }
   if (!res.ok) {
-    // Brevo explains problems like a wrong key, an unverified sender or a blocked IP address
+    // Log upstream details on the server only; never expose provider internals to clients
     const payload = await res.json().catch(() => ({}));
     const detail = typeof payload.message === 'string' ? payload.message.slice(0, 200) : '';
     console.error(`Brevo email failed (HTTP ${res.status}): ${detail || 'no error detail returned'}`);
-    if (res.status === 401 || res.status === 403) {
-      throw new HttpError(503, 'Brevo rejected the API key. Use a Brevo API key (not the SMTP key) and check authorized IPs');
+    if (res.status === 429) throw new HttpError(503, 'Email service is busy. Wait before requesting another email');
+    if (res.status === 401 || res.status === 403 || res.status === 400) {
+      throw new HttpError(503, 'Email service could not send the message right now');
     }
-    if (res.status === 400) {
-      throw new HttpError(503, `Brevo rejected the sender or email: ${detail || 'check that BREVO_SENDER_EMAIL is verified'}`);
-    }
-    if (res.status === 429) throw new HttpError(503, 'Brevo rate limit reached. Wait before requesting another email');
-    throw new HttpError(503, `Brevo rejected the email (HTTP ${res.status})${detail ? `: ${detail}` : ''}`);
+    throw new HttpError(503, 'Email service is temporarily unavailable');
+  }
+}
+
+// Best-effort security notification (never blocks the caller if email delivery fails)
+export async function sendSecurityAlert({ to, subject, text, mail = sendEmail }) {
+  if (!to || !emailConfigured()) return;
+  try {
+    await mail({ to, subject, text });
+  } catch (error) {
+    console.error('Security alert email failed:', error.message);
   }
 }

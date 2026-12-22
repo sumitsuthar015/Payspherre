@@ -8,9 +8,11 @@ export const Customer = model('Customer', new Schema({
   mobile: { type: String, required: true, unique: true },
   email: { type: String, lowercase: true, trim: true, unique: true, sparse: true },
   passwordHash: { type: String, required: true },
+  dob: Date, // date of birth: UPI is only for 18 and older
   // 4-digit app lock PIN: only a keyed hash is stored, and it is left out of normal queries
   appPinHash: { type: String, select: false },
   appPinVersion: { type: Number, default: 0 },
+  tokenVersion: { type: Number, default: 0 },
   isMerchant: { type: Boolean, default: false },
   merchantCategory: String,
   merchantDescription: String,
@@ -20,6 +22,7 @@ export const Staff = model('Staff', new Schema({
   username: { type: String, required: true, unique: true },
   passwordHash: { type: String, required: true },
   role: { type: String, enum: ['employee', 'manager'], required: true },
+  tokenVersion: { type: Number, default: 0 },
 }, opts));
 
 const auditLog = new Schema({
@@ -158,7 +161,7 @@ export const MoneyRequest = model('MoneyRequest', moneyRequest);
 const notification = new Schema({
   user: ref('Customer'),
   actor: ref('Customer'),
-  type: { type: String, enum: ['payment', 'request', 'request_update', 'message', 'autopay', 'autopay_failed', 'scheduled', 'scheduled_failed'], required: true },
+  type: { type: String, enum: ['payment', 'request', 'request_update', 'message', 'autopay', 'autopay_failed', 'scheduled', 'scheduled_failed', 'reward'], required: true },
   title: { type: String, required: true },
   body: { type: String, required: true },
   request: { type: Schema.Types.ObjectId, ref: 'MoneyRequest' },

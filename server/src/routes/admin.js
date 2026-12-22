@@ -4,7 +4,7 @@ import mongoose from 'mongoose';
 import { Staff, Customer, Account, Ledger, DepositRequest, Payment, AuditLog } from '../models/index.js';
 import { sign, allow, str, HttpError } from '../middleware/auth.js';
 import { loginLimit } from '../middleware/rateLimit.js';
-import { isValidPaise } from '../utils/lib.js';
+import { isValidPaise, parseDob, isAdult } from '../utils/lib.js';
 
 export const admin = Router();
 
@@ -18,11 +18,16 @@ admin.post('/login', loginLimit, async (req, res) => {
   const s = await Staff.findOne({ username: str(req.body.username, 'username') });
   if (!s || !(await bcrypt.compare(str(req.body.password, 'password'), s.passwordHash)))
     throw new HttpError(401, 'Wrong username or password');
-  res.json({ token: sign(s.id, s.role), role: s.role });
+  res.json({ token: sign(s.id, s.role, s.tokenVersion), role: s.role });
+});
+
+admin.post('/logout-all', allow('employee', 'manager'), async (req, res) => {
+  await Staff.updateOne({ _id: req.user.id }, { $inc: { tokenVersion: 1 } });
+  res.json({ ok: true });
 });
 
 admin.get('/accounts', allow('employee', 'manager'), async (req, res) => {
-  res.json(await Account.find().select('-card').populate('customer', 'name mobile'));
+  res.json(await Account.find().select('-card').sort({ createdAt: -1 }).limit(500).populate('customer', 'name mobile'));
 });
 
 admin.get('/accounts/:id/statement', allow('employee', 'manager'), async (req, res) => {
@@ -31,11 +36,22 @@ admin.get('/accounts/:id/statement', allow('employee', 'manager'), async (req, r
 
 admin.get('/customers', allow('employee', 'manager'), async (_req, res) => {
   const [customers, counts] = await Promise.all([
-    Customer.find().select('name mobile createdAt isMerchant').sort({ createdAt: -1 }).limit(500),
+    Customer.find().select('name mobile email dob createdAt isMerchant merchantCategory merchantDescription').sort({ createdAt: -1 }).limit(500),
     Account.aggregate([{ $group: { _id: '$customer', count: { $sum: 1 } } }]),
   ]);
   const byId = new Map(counts.map((x) => [String(x._id), x.count]));
-  res.json(customers.map((c) => ({ id: c.id, name: c.name, mobile: c.mobile, createdAt: c.createdAt, isMerchant: c.isMerchant, accountCount: byId.get(c.id) || 0 })));
+  res.json(customers.map((c) => ({
+    id: c.id,
+    name: c.name,
+    mobile: c.mobile,
+    email: c.email || '',
+    dob: c.dob ? c.dob.toISOString().slice(0, 10) : '',
+    createdAt: c.createdAt,
+    isMerchant: Boolean(c.isMerchant),
+    merchantCategory: c.merchantCategory || '',
+    merchantDescription: c.merchantDescription || '',
+    accountCount: byId.get(c.id) || 0,
+  })));
 });
 
 admin.post('/customers/:id/update', allow('manager'), async (req, res) => {
@@ -43,13 +59,67 @@ admin.post('/customers/:id/update', allow('manager'), async (req, res) => {
   const mobile = str(req.body.mobile, 'mobile');
   if (name.length > 80) throw new HttpError(400, 'Name is too long');
   if (!/^\d{10}$/.test(mobile)) throw new HttpError(400, 'Mobile must be 10 digits');
+
+  const hasEmail = Object.hasOwn(req.body, 'email');
+  const rawEmail = typeof req.body.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+  if (hasEmail && rawEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawEmail)) {
+    throw new HttpError(400, 'Enter a valid email address');
+  }
+
+  const hasDob = Object.hasOwn(req.body, 'dob');
+  const rawDob = typeof req.body.dob === 'string' ? req.body.dob.trim() : '';
+  let parsedDob = null;
+  if (hasDob && rawDob) {
+    parsedDob = parseDob(rawDob);
+    if (!parsedDob) throw new HttpError(400, 'Enter a valid date of birth');
+    if (!isAdult(parsedDob)) throw new HttpError(403, 'Customer must be aged 18 or older');
+  }
+
+  const hasMerchant = Object.hasOwn(req.body, 'isMerchant');
+  const nextMerchant = hasMerchant ? Boolean(req.body.isMerchant) : undefined;
+  const merchantCategory = typeof req.body.merchantCategory === 'string' ? req.body.merchantCategory.trim().slice(0, 40) : '';
+  const merchantDescription = typeof req.body.merchantDescription === 'string' ? req.body.merchantDescription.trim().slice(0, 120) : '';
+
   await mongoose.connection.transaction(async (session) => {
     const customer = await Customer.findById(req.params.id).session(session);
     if (!customer) throw new HttpError(404, 'Customer not found');
-    const before = { name: customer.name, mobile: customer.mobile };
-    customer.name = name; customer.mobile = mobile;
+    const before = {
+      name: customer.name,
+      mobile: customer.mobile,
+      email: customer.email || '',
+      dob: customer.dob ? customer.dob.toISOString().slice(0, 10) : '',
+      isMerchant: Boolean(customer.isMerchant),
+      merchantCategory: customer.merchantCategory || '',
+      merchantDescription: customer.merchantDescription || '',
+    };
+
+    const mobileChanged = before.mobile !== mobile;
+    const emailChanged = hasEmail && before.email !== rawEmail;
+    customer.name = name;
+    customer.mobile = mobile;
+    if (hasEmail) customer.email = rawEmail || undefined;
+    if (hasDob) customer.dob = parsedDob || undefined;
+    if (hasMerchant) {
+      customer.isMerchant = nextMerchant;
+      customer.merchantCategory = nextMerchant ? merchantCategory : undefined;
+      customer.merchantDescription = nextMerchant ? merchantDescription : undefined;
+    }
+    if (mobileChanged || emailChanged) {
+      customer.tokenVersion = (customer.tokenVersion ?? 0) + 1;
+      if (emailChanged) customer.appPinVersion = (customer.appPinVersion ?? 0) + 1;
+    }
     await customer.save({ session });
-    await audit(req.user.id, 'customer.update', 'customer', customer.id, `Updated customer ${customer.name}`, { before, after: { name, mobile } }, session);
+
+    const after = {
+      name: customer.name,
+      mobile: customer.mobile,
+      email: customer.email || '',
+      dob: customer.dob ? customer.dob.toISOString().slice(0, 10) : '',
+      isMerchant: Boolean(customer.isMerchant),
+      merchantCategory: customer.merchantCategory || '',
+      merchantDescription: customer.merchantDescription || '',
+    };
+    await audit(req.user.id, 'customer.update', 'customer', customer.id, `Updated customer ${customer.name}`, { before, after }, session);
   });
   res.json({ ok: true });
 });
@@ -120,7 +190,7 @@ admin.post('/deposits', allow('employee'), async (req, res) => {
 });
 
 admin.get('/deposits', allow('employee', 'manager'), async (req, res) => {
-  res.json(await DepositRequest.find().sort({ createdAt: -1 }).populate('account', 'accountNumber bankCode'));
+  res.json(await DepositRequest.find().sort({ createdAt: -1 }).limit(200).populate('account', 'accountNumber bankCode'));
 });
 
 // Manager approves: status, balance and ledger change together or not at all

@@ -24,3 +24,6 @@ desktop.ini
 
 # Archives
 *.zip
+
+# Built apps (Render builds them itself)
+dist-*/

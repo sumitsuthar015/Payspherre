@@ -77,12 +77,17 @@ export default function Scan({ me, history, onResult, close }) {
     const file = e.target.files[0];
     e.target.value = '';
     if (!file) return;
+    if (!file.type.startsWith('image/')) return setMessage('Choose an image file');
+    if (file.size > 5 * 1024 * 1024) return setMessage('Image must be 5 MB or smaller');
+    let image;
     try {
-      const image = await createImageBitmap(file);
+      image = await createImageBitmap(file);
       const text = decode(image, image.width, image.height);
       if (text) handle(text); else setMessage('No QR code found in that picture');
     } catch {
       setMessage('Could not read that file');
+    } finally {
+      image?.close?.();
     }
   };
 

@@ -1,11 +1,13 @@
+# Matches the live setup: one API and two static sites (customer app and bank staff app).
 services:
   - type: web
-    name: paysphere-api
+    name: Payspherre
     runtime: node
     rootDir: server
     plan: free
-    buildCommand: npm ci
-    startCommand: node src/index.js
+    buildCommand: npm install
+    startCommand: npm run start:prod
+    healthCheckPath: /api/health
     envVars:
       - key: NODE_VERSION
         value: 22.22.0
@@ -13,19 +15,22 @@ services:
         value: production
       - key: TRUST_PROXY
         value: "1"
+      - key: OTP_DEV_CONSOLE
+        value: "false"
+      - key: ALLOWED_ORIGIN
+        value: https://paysphere-pay.onrender.com,https://paysphere-bank.onrender.com
+      - key: CUSTOMER_HOST
+        value: paysphere-pay.onrender.com
+      - key: STAFF_HOST
+        value: paysphere-bank.onrender.com
       - key: MONGO_URI
         sync: false
       - key: REDIS_URL
         sync: false
       - key: SESSION_SECRET
-        generateValue: true
+        sync: false
       - key: APP_PIN_PEPPER
-        generateValue: true
-      - key: ALLOWED_ORIGIN
-        fromService:
-          name: paysphere-web
-          type: web
-          envVarKey: RENDER_EXTERNAL_URL
+        sync: false
       - key: BREVO_API_KEY
         sync: false
       - key: BREVO_SENDER_EMAIL
@@ -34,20 +39,53 @@ services:
         value: PaySphere
 
   - type: web
-    name: paysphere-web
+    name: paysphere-pay
     runtime: static
     rootDir: client
-    buildCommand: npm ci && npm run build
-    staticPublishPath: dist
+    buildCommand: npm install && npm run build:customer
+    staticPublishPath: dist-customer
     envVars:
       - key: NODE_VERSION
         value: 22.22.0
       - key: VITE_API_URL
-        fromService:
-          name: paysphere-api
-          type: web
-          envVarKey: RENDER_EXTERNAL_URL
+        value: https://payspherre.onrender.com
     routes:
       - type: rewrite
         source: /*
         destination: /index.html
+    headers: &secure_headers
+      - path: /*
+        name: Content-Security-Policy
+        value: "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self' https://payspherre.onrender.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'"
+      - path: /*
+        name: X-Frame-Options
+        value: DENY
+      - path: /*
+        name: X-Content-Type-Options
+        value: nosniff
+      - path: /*
+        name: Referrer-Policy
+        value: no-referrer
+      - path: /*
+        name: Permissions-Policy
+        value: camera=(self), microphone=(), geolocation=()
+      - path: /*
+        name: Strict-Transport-Security
+        value: max-age=31536000; includeSubDomains
+
+  - type: web
+    name: paysphere-bank
+    runtime: static
+    rootDir: client
+    buildCommand: npm install && npm run build:staff
+    staticPublishPath: dist-staff
+    envVars:
+      - key: NODE_VERSION
+        value: 22.22.0
+      - key: VITE_API_URL
+        value: https://payspherre.onrender.com
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html
+    headers: *secure_headers

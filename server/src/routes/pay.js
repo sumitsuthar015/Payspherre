@@ -3,13 +3,22 @@ import bcrypt from 'bcryptjs';
 import mongoose from 'mongoose';
 import { UpiProfile, Payment, Notification, ScheduledPayment } from '../models/index.js';
 import { allow, str, HttpError } from '../middleware/auth.js';
-import { redis } from '../config/redis.js';
-import { attempt } from '../middleware/rateLimit.js';
+import { attempt, checkSecretAttempt, failSecretAttempt, clearSecretAttempt } from '../middleware/rateLimit.js';
 import { isValidPaise, isPin, isBillRef, BILLERS, demoBill } from '../utils/lib.js';
+import { istMidnight } from '../utils/schedule.js';
 import * as bankService from '../services/bankService.js';
 
 export const pay = Router();
-const DAILY_LIMIT = 10_000_000; // Rs 1,00,000 in paise
+export const DAILY_LIMIT = 10_000_000; // Rs 1,00,000 in paise
+const MAX_PENDING_SCHEDULED = 25;
+
+export async function assertDailyLimit(payerId, amountPaise, session) {
+  const [today] = await Payment.aggregate([
+    { $match: { payer: new mongoose.Types.ObjectId(payerId), status: 'success', self: { $ne: true }, createdAt: { $gte: istMidnight() } } },
+    { $group: { _id: null, total: { $sum: '$amountPaise' } } },
+  ]).session(session);
+  if ((today?.total ?? 0) + amountPaise > DAILY_LIMIT) throw new HttpError(409, 'Daily limit of Rs 1,00,000 exceeded');
+}
 
 // "to" is a UPI ID or a registered 10-digit mobile number
 export async function findPayee(to, myId) {
@@ -47,6 +56,8 @@ pay.post('/scheduled-payments', allow('upi'), async (req, res) => {
   if (!isValidPaise(req.body.amountPaise)) throw new HttpError(400, 'Invalid amount');
   await checkPin(req.user.id, accountId, req.body.pin);
   const { profile, name } = await findPayee(to, req.user.id);
+  const pendingCount = await ScheduledPayment.countDocuments({ payer: req.user.id, status: 'pending' });
+  if (pendingCount >= MAX_PENDING_SCHEDULED) throw new HttpError(409, `You can have at most ${MAX_PENDING_SCHEDULED} pending scheduled payments`);
   const note = typeof req.body.note === 'string' ? req.body.note.trim().slice(0, 80) : '';
   const scheduled = await ScheduledPayment.create({
     payer: req.user.id, account: accountId, payee: profile.customer, payeeName: name,
@@ -68,9 +79,12 @@ export async function checkPin(customerId, accountId, pin) {
   const mine = await UpiProfile.findOne({ customer: customerId });
   const link = mine?.links.find((l) => String(l.account) === accountId);
   if (!link) throw new HttpError(404, 'Account is not linked');
-  await attempt(`pin-try:${customerId}`, 5);
-  if (!isPin(pin) || !(await bcrypt.compare(pin, link.pinHash))) throw new HttpError(400, 'Wrong UPI PIN');
-  await redis.del(`pin-try:${customerId}`);
+  await checkSecretAttempt('pin', customerId);
+  if (!isPin(pin) || !(await bcrypt.compare(pin, link.pinHash))) {
+    await failSecretAttempt('pin', customerId);
+    throw new HttpError(400, 'Wrong UPI PIN');
+  }
+  await clearSecretAttempt('pin', customerId);
   return mine;
 }
 
@@ -83,14 +97,7 @@ export async function settle(res, record, moveMoney) {
   try {
     await mongoose.connection.transaction(async (session) => {
       await moveMoney(session);
-      // Day starts at midnight India time
-      const IST = 330 * 60_000;
-      const midnight = new Date(Math.floor((Date.now() + IST) / 86_400_000) * 86_400_000 - IST);
-      const [today] = await Payment.aggregate([
-        { $match: { payer: new mongoose.Types.ObjectId(record.payer), status: 'success', self: { $ne: true }, createdAt: { $gte: midnight } } },
-        { $group: { _id: null, total: { $sum: '$amountPaise' } } },
-      ]).session(session);
-      if (!record.self && (today?.total ?? 0) + record.amountPaise > DAILY_LIMIT) throw new HttpError(409, 'Daily limit of Rs 1,00,000 exceeded');
+      if (!record.self) await assertDailyLimit(record.payer, record.amountPaise, session);
       const [payment] = await Payment.create([{ ...record, status: 'success' }], { session });
       if (record.payee && !record.self) {
         await Notification.create([{

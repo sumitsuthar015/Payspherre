@@ -8,7 +8,11 @@ for (const [username, role, password] of [
   ['manager1', 'manager', process.env.MANAGER_PASSWORD],
 ]) {
   if (!password) throw new Error(`Set a password for ${username} in .env`);
-  await Staff.updateOne({ username }, { role, passwordHash: await bcrypt.hash(password, 10) }, { upsert: true });
+  await Staff.updateOne(
+    { username },
+    { $set: { role, passwordHash: await bcrypt.hash(password, 10) }, $inc: { tokenVersion: 1 } },
+    { upsert: true },
+  );
   console.log('Ready:', username);
 }
 await mongoose.disconnect();

@@ -7,7 +7,7 @@ process.env.BREVO_SENDER_EMAIL = 'sender@example.test';
 process.env.NODE_ENV = 'test';
 
 const { issueOtp, verifyOtp, MAX_TRIES } = await import('../src/services/otp.js');
-const { sendEmail } = await import('../src/services/email.js');
+const { sendEmail, sendSecurityAlert } = await import('../src/services/email.js');
 
 // Tiny in-memory stand-in for Redis
 function fakeStore() {
@@ -73,8 +73,29 @@ test('Brevo request carries the key and the right fields', async (t) => {
   assert.equal(body.sender.email, 'sender@example.test');
 });
 
-test('a Brevo error becomes a clear 503', async (t) => {
+test('a Brevo error becomes a safe 503 without leaking provider details', async (t) => {
   t.mock.method(console, 'error', () => {});
   t.mock.method(globalThis, 'fetch', async () => ({ ok: false, status: 401, json: async () => ({ message: 'Key not found' }) }));
-  await assert.rejects(sendEmail({ to: 'x@example.test', subject: 'Hi', text: 'Body' }), (e) => e.status === 503);
+  await assert.rejects(
+    sendEmail({ to: 'x@example.test', subject: 'Hi', text: 'Body' }),
+    (e) => e.status === 503 && !e.message.includes('Key not found') && !e.message.includes('Brevo'),
+  );
+});
+
+test('email-change OTPs are isolated from login OTPs', async () => {
+  const { code, deps } = setup();
+  await issueOtp('asha@example.test', { ...deps, purpose: 'email-change' });
+  const emailCode = code();
+  assert.equal(await verifyOtp('asha@example.test', emailCode, deps), false);
+  assert.equal(await verifyOtp('asha@example.test', emailCode, { ...deps, purpose: 'email-change' }), true);
+});
+
+test('sendSecurityAlert does not throw when mail delivery fails', async (t) => {
+  t.mock.method(console, 'error', () => {});
+  await sendSecurityAlert({
+    to: 'asha@example.test',
+    subject: 'Alert',
+    text: 'Test',
+    mail: async () => { throw new Error('mail down'); },
+  });
 });

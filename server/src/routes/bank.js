@@ -3,30 +3,41 @@ import bcrypt from 'bcryptjs';
 import mongoose from 'mongoose';
 import { Customer, Account, Ledger, FixedDeposit } from '../models/index.js';
 import { sign, allow, str, HttpError } from '../middleware/auth.js';
-import { loginLimit } from '../middleware/rateLimit.js';
-import { BANKS, newCard, newAccountNumber, ifscFor, isValidPaise } from '../utils/lib.js';
+import { loginLimit, attempt } from '../middleware/rateLimit.js';
+import { parseDob, isAdult, BANKS, newCard, newAccountNumber, ifscFor, isValidPaise } from '../utils/lib.js';
+import { issueOtp, verifyOtp } from '../services/otp.js';
+import { sendSecurityAlert } from '../services/email.js';
 
 export const bank = Router();
 
 bank.get('/banks', (req, res) => res.json(BANKS));
 
 bank.post('/register', async (req, res) => {
+  await attempt(`register:${req.ip}`, 15);
   const name = str(req.body.name, 'name');
   const mobile = str(req.body.mobile, 'mobile');
   const email = str(req.body.email, 'email').toLowerCase();
   const password = str(req.body.password, 'password');
+  const dob = parseDob(req.body.dob);
+  if (!dob) throw new HttpError(400, 'Enter your date of birth');
+  if (!isAdult(dob)) throw new HttpError(403, 'PaySphere is only for people aged 18 or older');
   if (!/^\d{10}$/.test(mobile)) throw new HttpError(400, 'Mobile must be 10 digits');
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new HttpError(400, 'Enter a valid email address');
   if (password.length < 8) throw new HttpError(400, 'Password needs 8 or more characters');
-  const c = await Customer.create({ name, mobile, email, passwordHash: await bcrypt.hash(password, 10) });
-  res.status(201).json({ token: sign(c.id, 'customer') });
+  const c = await Customer.create({ name, mobile, email, dob, passwordHash: await bcrypt.hash(password, 10) });
+  res.status(201).json({ token: sign(c.id, 'customer', c.tokenVersion) });
 });
 
 bank.post('/login', loginLimit, async (req, res) => {
   const c = await Customer.findOne({ mobile: str(req.body.mobile, 'mobile') });
   if (!c || !(await bcrypt.compare(str(req.body.password, 'password'), c.passwordHash)))
     throw new HttpError(401, 'Wrong mobile or password');
-  res.json({ token: sign(c.id, 'customer') });
+  res.json({ token: sign(c.id, 'customer', c.tokenVersion) });
+});
+
+bank.post('/logout-all', allow('customer'), async (req, res) => {
+  await Customer.updateOne({ _id: req.user.id }, { $inc: { tokenVersion: 1, appPinVersion: 1 } });
+  res.json({ ok: true });
 });
 
 bank.post('/accounts', allow('customer'), async (req, res) => {
@@ -43,17 +54,65 @@ bank.post('/accounts', allow('customer'), async (req, res) => {
 });
 
 bank.get('/me', allow('customer'), async (req, res) => {
-  res.json(await Customer.findById(req.user.id).select('name mobile email'));
+  const c = await Customer.findById(req.user.id).select('name mobile email dob');
+  res.json({ name: c.name, mobile: c.mobile, email: c.email, hasDob: Boolean(c.dob) });
+});
+
+// Profiles made before the age rule have no date of birth. It can be added once, with the password.
+bank.post('/dob', allow('customer'), async (req, res) => {
+  const dob = parseDob(req.body.dob);
+  if (!dob) throw new HttpError(400, 'Enter your date of birth');
+  const password = str(req.body.password, 'password');
+  await attempt(`dob-set:${req.user.id}`, 5);
+  const c = await Customer.findById(req.user.id);
+  if (!c) throw new HttpError(404, 'Customer not found');
+  if (c.dob) throw new HttpError(409, 'Date of birth is already saved');
+  if (!(await bcrypt.compare(password, c.passwordHash))) throw new HttpError(401, 'Wrong password');
+  if (!isAdult(dob)) throw new HttpError(403, 'PaySphere is only for people aged 18 or older');
+  c.dob = dob;
+  await c.save();
+  res.json({ ok: true });
+});
+
+bank.post('/email/otp', allow('customer'), async (req, res) => {
+  const email = str(req.body.email, 'email').toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new HttpError(400, 'Enter a valid email address');
+  const password = str(req.body.password, 'password');
+  await attempt(`email-change:${req.user.id}`, 5);
+  const customer = await Customer.findById(req.user.id);
+  if (!customer) throw new HttpError(404, 'Customer not found');
+  if (!(await bcrypt.compare(password, customer.passwordHash))) throw new HttpError(401, 'Wrong password');
+  if (customer.email === email) throw new HttpError(400, 'That is already your saved email');
+  if (await Customer.exists({ email, _id: { $ne: req.user.id } })) throw new HttpError(409, 'Already exists');
+  await issueOtp(email, { purpose: 'email-change' });
+  res.json({ sent: true });
 });
 
 bank.post('/email', allow('customer'), async (req, res) => {
   const email = str(req.body.email, 'email').toLowerCase();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new HttpError(400, 'Enter a valid email address');
+  const password = str(req.body.password, 'password');
+  const otp = str(req.body.otp, 'otp');
+  await attempt(`email-change-try:${req.user.id}`, 10);
   const customer = await Customer.findById(req.user.id);
   if (!customer) throw new HttpError(404, 'Customer not found');
+  // Changing the UPI OTP destination requires the bank password AND a code sent to the new inbox
+  if (!(await bcrypt.compare(password, customer.passwordHash))) throw new HttpError(401, 'Wrong password');
+  if (!/^\d{6}$/.test(otp) || !(await verifyOtp(email, otp, { purpose: 'email-change' })))
+    throw new HttpError(401, 'Wrong or expired verification code');
+  const previousEmail = customer.email;
   customer.email = email;
+  customer.tokenVersion = (customer.tokenVersion ?? 0) + 1;
+  customer.appPinVersion = (customer.appPinVersion ?? 0) + 1;
   await customer.save();
-  res.json({ email: customer.email });
+  if (previousEmail && previousEmail !== email) {
+    await sendSecurityAlert({
+      to: previousEmail,
+      subject: 'Your PaySphere email was changed',
+      text: `The email on your PaySphere demo bank profile was changed to ${email} and all other sessions were signed out.\nIf you did not make this change, reset your access immediately. (Demo app)`,
+    });
+  }
+  res.json({ email: customer.email, token: sign(customer.id, 'customer', customer.tokenVersion) });
 });
 
 bank.get('/accounts', allow('customer'), async (req, res) => {

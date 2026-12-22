@@ -8,6 +8,7 @@ import { rewards } from './routes/rewards.js';
 import { more } from './routes/more.js';
 import { realtime } from './routes/realtime.js';
 import { security, hostGate } from './middleware/security.js';
+import { apiLimit } from './middleware/rateLimit.js';
 
 export function createApp() {
   const app = express();
@@ -15,6 +16,7 @@ export function createApp() {
   app.use(express.json({ limit: '20kb' }));
   app.use((req, res, next) => { req.body ??= {}; next(); });
   app.get('/api/health', (_req, res) => res.json({ ok: true }));
+  if (process.env.REDIS_URL) app.use('/api', apiLimit);
   app.use('/api/bank', hostGate('CUSTOMER_HOST'), bank);
   app.use('/api/admin', hostGate('STAFF_HOST'), admin);
   app.use('/api/upi', hostGate('CUSTOMER_HOST'));

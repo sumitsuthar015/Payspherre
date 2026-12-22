@@ -1,8 +1,7 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { api, rupees, useRun } from '../lib/ui.jsx';
 import Icon from '../components/Icon.jsx';
-import { Confetti, Cat } from '../components/Mascots.jsx';
-import { createPortal } from 'react-dom';
 
 // These match what the server really does: one card per payment of Rs 100 or more
 const OFFERS = [
@@ -13,7 +12,7 @@ const OFFERS = [
 export default function Rewards({ token, account, logout, onBill }) {
   const [cards, setCards] = useState([]);
   const [busy, setBusy] = useState(false);
-  const [reveal, setReveal] = useState(null); // { card, won } while the scratch animation plays
+  const [reveal, setReveal] = useState(null); // { card, won } while revealing
   const [error, run] = useRun(logout);
   const load = useCallback(async () => setCards(await api('/upi/rewards', { token })), [token]);
   useEffect(() => { run(load); }, [load]);
@@ -36,21 +35,23 @@ export default function Rewards({ token, account, logout, onBill }) {
   return (
     <div className="rewards">
       <div className="earned">
-        <span className="earned-cat"><Cat size={70} /></span>
         <small>Total cashback earned</small>
-        <div><b>{rupees(total).replace('.00', '')}</b><em>{ready} {ready === 1 ? 'card' : 'cards'} ready</em></div>
+        <div>
+          <b>{rupees(total).replace('.00', '')}</b>
+          <em>{ready} {ready === 1 ? 'card' : 'cards'} ready</em>
+        </div>
         <small>Credited to your primary account {account.bankCode} •• {account.last4}</small>
       </div>
 
-      <div className="heading"><h2>Your rewards</h2><small>Tap to reveal</small></div>
+      <div className="heading"><h2>Your rewards</h2><small>Tap a card to reveal</small></div>
       {cards.length === 0 && <p className="muted">Pay ₹100 or more to earn a scratch card.</p>}
       <div className="cards">
         {cards.map((c) => {
           const opened = c.rewardPaise !== null;
           return (
             <button key={c.id} className={opened ? 'reward opened' : 'reward'} disabled={busy || opened} onClick={() => claim(c.id)}>
-              <i className={opened ? 'bubble ok' : c.bill ? 'bubble red' : 'bubble dark'}><Icon name={opened ? 'cash' : c.bill ? 'bolt' : 'gift'} /></i>
-              <b>{opened ? `${rupees(c.rewardPaise).replace('.00', '')} won` : c.bill ? 'Bill reward' : 'Scratch card'}</b>
+              <i className={opened ? 'bubble ok' : 'bubble'}><Icon name={opened ? 'cash' : c.bill ? 'bolt' : 'gift'} /></i>
+              <b>{opened ? `${rupees(c.rewardPaise).replace('.00', '')} won` : c.bill ? 'Bill reward' : 'Reward card'}</b>
               <small>{c.from}</small>
             </button>
           );
@@ -73,34 +74,61 @@ export default function Rewards({ token, account, logout, onBill }) {
   );
 }
 
-// Full-screen scratch-card reveal: foil is scratched off, the card flips and the amount counts up
+// Sleek native modal reward reveal with smooth peel and count-up
 function Reveal({ reveal, close }) {
   const { card, won } = reveal;
   const [shown, setShown] = useState(0);
+  const dialogRef = useRef(null);
   const done = won !== null;
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return undefined;
+    if (!dialog.open) dialog.showModal();
+    const onCancel = (e) => { if (!done) e.preventDefault(); };
+    const onClose = () => { if (done) close(); };
+    dialog.addEventListener('cancel', onCancel);
+    dialog.addEventListener('close', onClose);
+    return () => {
+      dialog.removeEventListener('cancel', onCancel);
+      dialog.removeEventListener('close', onClose);
+      if (dialog.open) dialog.close();
+    };
+  }, [done, close]);
+
   useEffect(() => {
     if (!done) return undefined;
-    const start = performance.now(); let frame;
-    const tick = (now) => { const t = Math.min((now - start) / 1100, 1); setShown(Math.round(won * (1 - (1 - t) ** 3))); if (t < 1) frame = requestAnimationFrame(tick); };
-    const wait = setTimeout(() => { frame = requestAnimationFrame(tick); }, 700);
+    const start = performance.now();
+    let frame;
+    const tick = (now) => {
+      const t = Math.min((now - start) / 700, 1);
+      setShown(Math.round(won * (1 - (1 - t) ** 3)));
+      if (t < 1) frame = requestAnimationFrame(tick);
+    };
+    const wait = setTimeout(() => { frame = requestAnimationFrame(tick); }, 350);
     return () => { clearTimeout(wait); cancelAnimationFrame(frame); };
   }, [done, won]);
+
   return createPortal(
-    <div className="reveal" role="dialog" aria-label="Scratch card" onClick={(e) => e.target === e.currentTarget && done && close()}>
-      {done && <Confetti count={46} />}
+    <dialog ref={dialogRef} className="reveal" aria-label="Reward reveal">
       <div className={`scratch ${done ? 'open' : ''}`}>
         <div className="scratch-face">
-          <span className="scratch-title">{card?.bill ? 'Bill reward' : 'Scratch card'}</span>
-          <div className="foil"><i className="coin" /><b>{done ? '' : 'Scratching…'}</b></div>
+          <span className="scratch-title">{card?.bill ? 'Bill reward' : 'Cashback reward'}</span>
+          <div className="foil"><b>{done ? '' : 'Revealing…'}</b></div>
           <div className="prize">
-            <small>You won</small>
+            <small>You earned</small>
             <strong>{rupees(shown).replace('.00', '')}</strong>
             <span>from {card?.from}</span>
           </div>
         </div>
       </div>
-      {done && <div className="reveal-foot"><p>{won > 0 ? 'Cashback added to your account' : 'Better luck next time'}</p><button onClick={close}>Awesome</button></div>}
-    </div>,
+      {done && (
+        <div className="reveal-foot">
+          <p>{won > 0 ? 'Cashback credited to your primary account' : 'Better luck next time'}</p>
+          <button type="button" onClick={close} autoFocus>Done</button>
+        </div>
+      )}
+    </dialog>,
     document.body,
   );
 }

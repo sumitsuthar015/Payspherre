@@ -12,6 +12,10 @@ export default defineConfig(({ mode }) => {
   const app = (process.env.VITE_APP || env.VITE_APP) === 'staff' ? 'staff' : 'customer';
   const outDir = app === 'staff' ? 'dist-staff' : 'dist-customer';
   const manifestSource = path.resolve(process.cwd(), 'public', `manifest-${app}.json`);
+  const builtAt = new Date().toISOString();
+  const buildId = builtAt.replace(/[-:TZ.]/g, '').slice(0, 14);
+  const versionPayload = JSON.stringify({ buildId, app, builtAt }, null, 2);
+
   const page = app === 'staff'
     ? {
       THEME: '#0F172A',
@@ -35,24 +39,40 @@ export default defineConfig(({ mode }) => {
         name: 'app-pwa',
         transformIndexHtml: (html) =>
           html.replaceAll('%APP%', app).replace(/%(THEME|ICON|TITLE|SHORT|DESC)%/g, (_, key) => page[key]),
-        // Serve the right /manifest.json in dev mode (5173 customer / 5174 staff)
+        // Serve the right /manifest.json and /version.json in dev mode (5173 customer / 5174 staff)
         configureServer(server) {
           server.middlewares.use('/manifest.json', (_req, res, next) => {
             if (!fs.existsSync(manifestSource)) return next();
             res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
             res.end(fs.readFileSync(manifestSource));
           });
+          server.middlewares.use('/version.json', (_req, res) => {
+            res.setHeader('Content-Type', 'application/json; charset=utf-8');
+            res.setHeader('Cache-Control', 'no-store');
+            res.end(JSON.stringify({ buildId: 'dev', app, builtAt }));
+          });
         },
-        // Emit the matching /manifest.json into dist-customer or dist-staff
+        // Emit matching /manifest.json, /version.json, and build-stamped /sw.js into dist-*
         closeBundle() {
-          const outManifest = path.resolve(process.cwd(), outDir, 'manifest.json');
-          if (fs.existsSync(manifestSource) && fs.existsSync(path.dirname(outManifest))) {
-            fs.copyFileSync(manifestSource, outManifest);
+          const outRoot = path.resolve(process.cwd(), outDir);
+          if (!fs.existsSync(outRoot)) return;
+          if (fs.existsSync(manifestSource)) {
+            fs.copyFileSync(manifestSource, path.join(outRoot, 'manifest.json'));
+          }
+          fs.writeFileSync(path.join(outRoot, 'version.json'), versionPayload);
+          const swOut = path.join(outRoot, 'sw.js');
+          if (fs.existsSync(swOut)) {
+            const swText = fs.readFileSync(swOut, 'utf8');
+            const stamped = swText.replace(/const CACHE_VERSION = '[^']+';/, `const CACHE_VERSION = 'v3-${buildId}';`);
+            fs.writeFileSync(swOut, stamped);
           }
         },
       },
     ],
-    define: { 'import.meta.env.VITE_APP': JSON.stringify(app) },
+    define: {
+      'import.meta.env.VITE_APP': JSON.stringify(app),
+      __APP_BUILD_ID__: JSON.stringify(buildId),
+    },
     build: { outDir },
     server: { proxy: { '/api': 'http://localhost:4000' } },
   };

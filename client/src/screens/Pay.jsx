@@ -174,7 +174,8 @@ export default function Pay({ token, accounts, logout, close, scanned }) {
             </h2>
             <CountUp paise={done.amountPaise} />
             <p>To {done.payeeName}</p>
-            {done.txnId && <small className="mono muted">{done.txnId} · {done.state}</small>}
+            {done.txnId && <small className="mono muted">{done.txnId} · {done.state}{done.responseCode ? ` (${done.responseCode})` : ''}</small>}
+            {done.rrn && <small className="mono muted">RRN {done.rrn}</small>}
             {done.status === 'pending' && (
               <p className="notice">Do not pay again. The server is verifying this transaction.</p>
             )}

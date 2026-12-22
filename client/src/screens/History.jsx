@@ -77,7 +77,7 @@ export default function History({ rows, token, accounts = [], isMerchant = false
   }, {})).sort((a, b) => b[1] - a[1]);
   const topCategory = Math.max(0, ...categories.map(([, amount]) => amount));
   const shown = rows.filter(FILTERS[filter]).filter((r) =>
-    `${r.name} ${r.upiId} ${r.txnId || ''} ${r.amountPaise / 100}`.toLowerCase().includes(query.toLowerCase()));
+    `${r.name} ${r.upiId} ${r.txnId || ''} ${r.rrn || ''} ${r.amountPaise / 100}`.toLowerCase().includes(query.toLowerCase()));
 
   return (
     <>

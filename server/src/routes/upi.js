@@ -6,7 +6,8 @@ import { sign, signLock, allow, str, HttpError } from '../middleware/auth.js';
 import { attempt, checkSecretAttempt, failSecretAttempt, clearSecretAttempt } from '../middleware/rateLimit.js';
 import { makeUpiId, isPin, isValidPaise, isAdult } from '../utils/lib.js';
 import * as bankService from '../services/bankService.js';
-import { checkPin, findPayee } from './pay.js';
+import { checkPin, findPayee, loadHistory } from './pay.js';
+import { loadPeople, loadNotifications } from './more.js';
 import { nextMandateDate } from '../utils/schedule.js';
 import { issueOtp, verifyOtp, otpDeliveryReady, reserveOtpSlot, releaseOtpSlot } from '../services/otp.js';
 import { sendSecurityAlert } from '../services/email.js';
@@ -74,31 +75,38 @@ upi.post('/logout-all', allow('upi'), async (req, res) => {
   res.json({ ok: true });
 });
 
-upi.get('/me', allow('upi'), async (req, res) => {
-  const customer = await bankService.getCustomer(req.user.id);
-  const profile = await UpiProfile.findOne({ customer: req.user.id });
+async function loadMe(userId) {
+  const [customer, profile, accounts, hasPin] = await Promise.all([
+    bankService.getCustomer(userId),
+    UpiProfile.findOne({ customer: userId }).lean(),
+    bankService.listAccounts(userId),
+    Customer.exists({ _id: userId, appPinHash: { $exists: true, $ne: null } }),
+  ]);
   // Same order as the links, so the first one shown is the one that receives money
   const order = profile?.links.map((l) => String(l.account)) ?? [];
   const rank = (a) => (order.includes(a.id) ? order.indexOf(a.id) : order.length);
-  const accounts = await bankService.listAccounts(req.user.id);
-  res.json({
+  return {
     name: customer.name,
     mobile: customer.mobile,
-    appPinSet: Boolean(await Customer.exists({ _id: req.user.id, appPinHash: { $exists: true, $ne: null } })),
+    appPinSet: Boolean(hasPin),
     upiId: profile?.upiId ?? null,
     merchant: customer.isMerchant ? { category: customer.merchantCategory, description: customer.merchantDescription } : null,
     accounts: accounts.sort((a, b) => rank(a) - rank(b)).map((a) => ({ ...a, linked: order.includes(a.id) })),
-  });
-});
+  };
+}
 
-upi.get('/merchants', allow('upi'), async (_req, res) => {
-  const merchants = await Customer.find({ isMerchant: true }).select('name merchantCategory merchantDescription merchantCode merchantVerified').sort({ name: 1 }).limit(100);
-  const ids = merchants.map((merchant) => merchant.id);
-  const profiles = ids.length ? await UpiProfile.find({ customer: { $in: ids } }).select('customer upiId') : [];
+async function loadMerchants() {
+  const merchants = await Customer.find({ isMerchant: true })
+    .select('name merchantCategory merchantDescription merchantCode merchantVerified')
+    .sort({ name: 1 })
+    .limit(100)
+    .lean();
+  const ids = merchants.map((merchant) => merchant._id);
+  const profiles = ids.length ? await UpiProfile.find({ customer: { $in: ids } }).select('customer upiId').lean() : [];
   const upiById = new Map(profiles.map((profile) => [String(profile.customer), profile.upiId]));
-  res.json(merchants
+  return merchants
     .map((merchant) => {
-      const upiId = upiById.get(merchant.id);
+      const upiId = upiById.get(String(merchant._id));
       return upiId && {
         name: merchant.name,
         upiId,
@@ -108,7 +116,27 @@ upi.get('/merchants', allow('upi'), async (_req, res) => {
         verifiedMerchant: Boolean(merchant.merchantVerified),
       };
     })
-    .filter(Boolean));
+    .filter(Boolean);
+}
+
+// Single round-trip bootstrap: 1 auth check instead of 5 parallel TLS+DB auth lookups
+upi.get('/bootstrap', allow('upi'), async (req, res) => {
+  const [me, history, people, notifications, merchants] = await Promise.all([
+    loadMe(req.user.id),
+    loadHistory(req.user.id),
+    loadPeople(req.user.id),
+    loadNotifications(req.user.id),
+    loadMerchants(),
+  ]);
+  res.json({ me, history, people, notifications, merchants });
+});
+
+upi.get('/me', allow('upi'), async (req, res) => {
+  res.json(await loadMe(req.user.id));
+});
+
+upi.get('/merchants', allow('upi'), async (_req, res) => {
+  res.json(await loadMerchants());
 });
 
 // Linking again with correct card details resets the PIN

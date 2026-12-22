@@ -42,7 +42,7 @@ adminOps.get('/transactions', allow('employee', 'manager'), async (req, res) => 
   const q = typeof req.query.q === 'string' ? req.query.q.trim().slice(0, 80) : '';
   if (q) {
     const rx = new RegExp(escapeRegex(q), 'i');
-    filter.$or = [{ txnId: rx }, { payerName: rx }, { payeeName: rx }, { payerUpi: rx }, { payeeUpi: rx }];
+    filter.$or = [{ txnId: rx }, { rrn: rx }, { payerName: rx }, { payeeName: rx }, { payerUpi: rx }, { payeeUpi: rx }];
   }
   const state = typeof req.query.state === 'string' ? req.query.state.trim().toUpperCase() : '';
   if (state) filter.state = state;
@@ -54,6 +54,9 @@ adminOps.get('/transactions', allow('employee', 'manager'), async (req, res) => 
   res.json(rows.map((p) => ({
     id: p.id,
     txnId: p.txnId || `PS-${p.id.toUpperCase()}`,
+    rrn: p.rrn || null,
+    utr: p.utr || null,
+    responseCode: p.responseCode || null,
     payerName: p.payerName,
     payeeName: p.payeeName,
     payerUpi: p.payerUpi || '',
@@ -94,6 +97,10 @@ adminOps.get('/transactions/:txnId', allow('employee', 'manager'), async (req, r
     payment: {
       id: payment.id,
       txnId: canonicalTxn,
+      rrn: payment.rrn || null,
+      utr: payment.utr || null,
+      bankRefId: payment.bankRefId || null,
+      responseCode: payment.responseCode || null,
       idempotencyKey: payment.idempotencyKey || payment.requestId,
       payerName: payment.payerName,
       payeeName: payment.payeeName,

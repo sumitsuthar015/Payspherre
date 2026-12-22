@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, rupees, useRun, formData } from '../lib/ui.jsx';
+import { promptInstall, subscribeInstallState } from '../lib/pwa.js';
 import { Logo } from '../components/Shell.jsx';
 import StatementView from '../components/StatementView.jsx';
 import { TransactionsTab, DisputesTab, AdjustmentsTab, ReconcileSimTab } from '../components/StaffOps.jsx';
@@ -50,7 +51,9 @@ function Dashboard({ id: staffId, token, role, logout }) {
   const [tab, setTab] = useState('requests');
   const [query, setQuery] = useState('');
   const [statement, setStatement] = useState(null);
+  const [installState, setInstallState] = useState({ canInstall: false });
   const [error, run] = useRun(logout);
+  useEffect(() => subscribeInstallState(setInstallState), []);
 
   const load = useCallback(async () => {
     const [allAccounts, allDeposits, allCustomers] = await Promise.all([
@@ -134,6 +137,7 @@ function Dashboard({ id: staffId, token, role, logout }) {
         <div className="bank-topbar-inner">
           <div className="bar"><Logo /><span className="role-pill">{role}</span></div>
           <div className="bank-topbar-actions">
+            {installState.canInstall && <button type="button" className="sm-btn" onClick={() => promptInstall()}>Install app</button>}
             <button type="button" className="ghost sm-btn" onClick={() => run(load)}>Refresh</button>
             <button type="button" className="ghost sm-btn" onClick={() => run(async () => { await api('/admin/logout-all', { token, body: {} }); logout(); })}>Log out all</button>
             <button type="button" className="ghost sm-btn" onClick={logout}>Log out</button>

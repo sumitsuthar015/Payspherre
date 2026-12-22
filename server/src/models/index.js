@@ -228,6 +228,10 @@ export const ScheduledPayment = model('ScheduledPayment', scheduledPayment);
 
 const payment = new Schema({
   txnId: { type: String, unique: true, sparse: true },
+  rrn: { type: String, unique: true, sparse: true }, // 12-digit Retrieval Reference Number
+  utr: String, // 16-char settlement Unique Transaction Reference
+  bankRefId: String,
+  responseCode: { type: String, default: '91' }, // '00' OK, '91' PENDING, 'U30' fail, 'RB' reversed
   idempotencyKey: String,
   payer: ref('Customer'),
   payee: { type: Schema.Types.ObjectId, ref: 'Customer' }, // empty for bill payments
@@ -269,6 +273,9 @@ const payment = new Schema({
 payment.index({ payer: 1, requestId: 1 }, { unique: true }); // a repeated click never pays twice
 payment.index({ state: 1, updatedAt: 1 });
 payment.index({ payer: 1, state: 1, createdAt: -1 });
+payment.index({ payer: 1, createdAt: -1 });
+payment.index({ payee: 1, status: 1, createdAt: -1 });
+payment.index({ payer: 1, payee: 1, createdAt: -1 });
 export const Payment = model('Payment', payment);
 
 // Append-only timeline of every state change for a payment
@@ -293,6 +300,7 @@ const message = new Schema({
   text: { type: String, required: true, maxlength: 300 },
 }, opts);
 message.index({ from: 1, to: 1, createdAt: -1 });
+message.index({ to: 1, createdAt: -1 });
 export const Message = model('Message', message);
 
 const moneyRequest = new Schema({
@@ -429,3 +437,16 @@ const adjustmentRequest = new Schema({
 }, opts);
 adjustmentRequest.index({ status: 1, createdAt: -1 });
 export const AdjustmentRequest = model('AdjustmentRequest', adjustmentRequest);
+
+// Replay-protection log for signed async bank/PSP webhooks
+const bankWebhookEvent = new Schema({
+  eventId: { type: String, required: true, unique: true },
+  eventType: { type: String, enum: ['CREDIT_CONFIRMED', 'CREDIT_FAILED', 'REVERSAL_CONFIRMED'], required: true },
+  txnId: { type: String, required: true },
+  rrn: String,
+  bankRefId: String,
+  responseCode: String,
+  outcome: { type: String, required: true },
+}, opts);
+bankWebhookEvent.index({ txnId: 1, createdAt: -1 });
+export const BankWebhookEvent = model('BankWebhookEvent', bankWebhookEvent);

@@ -184,6 +184,7 @@ async function handleCreditRecovery(payment, currentTime) {
           txnId: fresh.txnId,
           fromState: PAYMENT_STATES.CREDITED,
           toState: PAYMENT_STATES.SUCCESS,
+          set: { responseCode: '00' },
           actorType: 'reconciler',
           session,
         });
@@ -191,8 +192,8 @@ async function handleCreditRecovery(payment, currentTime) {
           user: fresh.payee,
           actor: fresh.payer,
           type: 'payment',
-          title: 'Money received',
-          body: `${fresh.payerName} sent you money`,
+          title: fresh.isMerchantPayment ? 'Payment confirmed' : 'Money received',
+          body: `Server confirmed: Rs ${(fresh.amountPaise / 100).toFixed(2)} received from ${fresh.payerName} (${fresh.txnId}${fresh.rrn ? `, RRN ${fresh.rrn}` : ''})`,
           payment: fresh._id,
         }], { session });
       });
@@ -285,7 +286,7 @@ async function handleReversalRecovery(payment, currentTime) {
         txnId: fresh.txnId,
         fromState: PAYMENT_STATES.REVERSAL_PENDING,
         toState: PAYMENT_STATES.REVERSED,
-        set: { reversalJournalId, reversalAttempts: (fresh.reversalAttempts || 0) + 1, escalated: false, reversalDueAt: dueAt },
+        set: { reversalJournalId, reversalAttempts: (fresh.reversalAttempts || 0) + 1, escalated: false, reversalDueAt: dueAt, responseCode: 'RB' },
         actorType: 'reconciler',
         reason: alreadyReversed ? 'Recovered from existing reversal entry' : 'Reversed to payer account',
         session,

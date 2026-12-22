@@ -15,6 +15,7 @@ import {
   isValidIdempotencyKey,
 } from '../utils/paymentStates.js';
 import { hasJournalLeg, recordPaymentEvent, transitionPayment } from '../services/ledger.js';
+import { generateRrn, RESPONSE_CODES, responseCodeForState } from '../utils/bankProtocol.js';
 import { assessPaymentRisk, isFirstTimePayeeFor } from '../services/risk.js';
 import { now as clockNow, reversalDeadlineFor } from '../utils/clock.js';
 import { shouldFailAfterDebit, shouldDelayCredit, isBankOffline } from '../services/simulator.js';
@@ -148,6 +149,10 @@ export async function checkPin(customerId, accountId, pin) {
 export const formatPaymentReply = (p) => ({
   id: p.id,
   txnId: p.txnId || `PS-${p.id.toUpperCase()}`,
+  rrn: p.rrn || null,
+  utr: p.utr || null,
+  bankRefId: p.bankRefId || null,
+  responseCode: p.responseCode || responseCodeForState(p.state || (p.status === 'success' ? PAYMENT_STATES.SUCCESS : PAYMENT_STATES.FAILED), p.reason),
   idempotencyKey: p.idempotencyKey || p.requestId,
   state: p.state || (p.status === 'success' ? PAYMENT_STATES.SUCCESS : PAYMENT_STATES.FAILED),
   status: p.status,
@@ -171,6 +176,7 @@ async function recordFailedBeforeDebit(record, reason) {
         ...record,
         state: PAYMENT_STATES.FAILED,
         status: 'failed',
+        responseCode: responseCodeForState(PAYMENT_STATES.FAILED, reason),
         reason,
       }], { session });
       await recordPaymentEvent({
@@ -191,7 +197,12 @@ async function recordFailedBeforeDebit(record, reason) {
 export async function settle(res, record, moveMoney) {
   const key = { payer: record.payer, requestId: record.requestId };
   const txnId = record.txnId || newTxnId();
-  const fullRecord = { ...record, txnId, idempotencyKey: record.idempotencyKey || record.requestId };
+  const fullRecord = {
+    ...record,
+    txnId,
+    rrn: record.rrn || generateRrn(),
+    idempotencyKey: record.idempotencyKey || record.requestId,
+  };
   try {
     await mongoose.connection.transaction(async (session) => {
       if (!fullRecord.self) await assertDailyLimit(fullRecord.payer, fullRecord.amountPaise, session);
@@ -200,6 +211,9 @@ export async function settle(res, record, moveMoney) {
         ...fullRecord,
         state: PAYMENT_STATES.SUCCESS,
         status: 'success',
+        responseCode: RESPONSE_CODES.SUCCESS,
+        ...(result?.bankRefId && { bankRefId: result.bankRefId }),
+        ...(result?.utr && { utr: result.utr }),
         ...(result?.journal && { debitJournalId: result.journal.journalId, creditJournalId: result.journal.journalId }),
       }], { session });
       await recordPaymentEvent({
@@ -254,17 +268,24 @@ pay.post('/pay', allow('upi'), async (req, res) => {
   if (earlier) return send(res, earlier);
 
   const { profile: payee, name: payeeName, customer: payeeCustomer, account: payeeAccount } = await findPayee(to, req.user.id);
-  if (await BlockedPayee.exists({ owner: req.user.id, blockedCustomer: payee.customer })) {
+  const [isBlocked, payerCustomer, risk] = await Promise.all([
+    BlockedPayee.exists({ owner: req.user.id, blockedCustomer: payee.customer }),
+    bankService.getCustomer(req.user.id),
+    assessPaymentRisk(req.user.id, payee.customer, amountPaise),
+  ]);
+  if (isBlocked) {
     throw new HttpError(403, 'You have blocked this payee. Unblock them in Profile to pay.');
   }
-  const { name: payerName } = await bankService.getCustomer(req.user.id);
-  const risk = await assessPaymentRisk(req.user.id, payee.customer, amountPaise);
+  const { name: payerName } = payerCustomer;
   const txnId = newTxnId();
+  const rrn = generateRrn();
   const isMerchantPayment = Boolean(payeeCustomer.isMerchant);
   const reversalDueAt = reversalDeadlineFor(clockNow(), isMerchantPayment);
   const baseRecord = {
     ...key,
     txnId,
+    rrn,
+    responseCode: RESPONSE_CODES.PENDING,
     idempotencyKey,
     payee: payee.customer,
     payerAccount: accountId,
@@ -323,7 +344,7 @@ pay.post('/pay', allow('upi'), async (req, res) => {
         }
       }
       await assertDailyLimit(req.user.id, amountPaise, session);
-      const { journal } = await bankService.debit({
+      const { journal, bankRefId, utr } = await bankService.debit({
         fromId: accountId,
         customerId: req.user.id,
         amountPaise,
@@ -336,6 +357,9 @@ pay.post('/pay', allow('upi'), async (req, res) => {
         ...baseRecord,
         state: PAYMENT_STATES.DEBITED,
         status: 'pending',
+        responseCode: RESPONSE_CODES.PENDING,
+        bankRefId,
+        utr,
         debitJournalId: journal.journalId,
       }], { session });
       await recordPaymentEvent({
@@ -389,6 +413,7 @@ pay.post('/pay', allow('upi'), async (req, res) => {
         txnId,
         fromState: PAYMENT_STATES.CREDITED,
         toState: PAYMENT_STATES.SUCCESS,
+        set: { responseCode: RESPONSE_CODES.SUCCESS },
         actorType: 'system',
         session,
       });
@@ -397,7 +422,7 @@ pay.post('/pay', allow('upi'), async (req, res) => {
         actor: req.user.id,
         type: 'payment',
         title: isMerchantPayment ? 'Payment confirmed' : 'Money received',
-        body: `Server confirmed: Rs ${(amountPaise / 100).toFixed(2)} received from ${payerName} (${txnId})`,
+        body: `Server confirmed: Rs ${(amountPaise / 100).toFixed(2)} received from ${payerName} (${txnId}, RRN ${rrn})`,
         payment: debited.id,
       }], { session });
     });
@@ -570,15 +595,18 @@ pay.post('/bill', allow('upi'), async (req, res) => {
     }, session));
 });
 
-pay.get('/history', allow('upi'), async (req, res) => {
+export async function loadHistory(userId) {
   const rows = await Payment.find({
-    $or: [{ payer: req.user.id }, { payee: req.user.id, status: { $in: ['success', 'reversed'] } }],
-  }).sort({ createdAt: -1 }).limit(100);
-  res.json(rows.map((p) => {
-    const sent = String(p.payer) === req.user.id;
+    $or: [{ payer: userId }, { payee: userId, status: { $in: ['success', 'reversed'] } }],
+  }).sort({ createdAt: -1 }).limit(100).lean();
+  return rows.map((p) => {
+    const sent = String(p.payer) === userId;
+    const id = String(p._id);
     return {
-      id: p.id,
-      txnId: p.txnId || `PS-${p.id.toUpperCase()}`,
+      id,
+      txnId: p.txnId || `PS-${id.toUpperCase()}`,
+      rrn: p.rrn || null,
+      responseCode: p.responseCode || null,
       state: p.state || (p.status === 'success' ? PAYMENT_STATES.SUCCESS : PAYMENT_STATES.FAILED),
       sent,
       self: Boolean(p.self),
@@ -594,5 +622,9 @@ pay.get('/history', allow('upi'), async (req, res) => {
       name: sent ? p.payeeName : p.payerName,
       upiId: sent ? p.payeeUpi : p.payerUpi,
     };
-  }));
+  });
+}
+
+pay.get('/history', allow('upi'), async (req, res) => {
+  res.json(await loadHistory(req.user.id));
 });

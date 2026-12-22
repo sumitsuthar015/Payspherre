@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { randomBytes } from 'node:crypto';
 import mongoose from 'mongoose';
-import { Account, BlockedPayee, Customer, Dispute, Notification, Payment, Refund, UpiProfile } from '../models/index.js';
+import { BlockedPayee, Customer, Dispute, Notification, Payment, Refund, UpiProfile } from '../models/index.js';
 import { allow, str, HttpError } from '../middleware/auth.js';
 import { attempt } from '../middleware/rateLimit.js';
 import { isValidPaise } from '../utils/lib.js';
@@ -53,24 +53,19 @@ safety.delete('/block/:upiId', allow('upi'), async (req, res) => {
   res.json({ ok: true, upiId });
 });
 
-// ---------- Self-freeze own account ----------
+// ---------- Self-freeze own account (routed through bankService rail adapter) ----------
 safety.post('/accounts/:accountId/freeze', allow('upi'), async (req, res) => {
   const accountId = str(req.params.accountId, 'accountId');
   await checkPin(req.user.id, accountId, req.body.pin);
-  const account = await Account.findOneAndUpdate(
-    { _id: accountId, customer: req.user.id, status: 'active' },
-    { $set: { status: 'frozen' } },
-    { new: true },
-  );
-  if (!account) throw new HttpError(409, 'Account is not active or already frozen');
+  const frozen = await bankService.freezeAccount(req.user.id, accountId);
   await Notification.create({
     user: req.user.id,
     actor: req.user.id,
     type: 'security',
     title: 'Account frozen',
-    body: `Your account ending ${account.accountNumber.slice(-4)} was frozen by you. Contact bank staff to unfreeze.`,
+    body: `Your account ending ${frozen.last4} was frozen by you. Contact bank staff to unfreeze.`,
   });
-  res.json({ status: account.status, last4: account.accountNumber.slice(-4) });
+  res.json({ status: frozen.status, last4: frozen.last4 });
 });
 
 // ---------- Disputes, Wrong-Recipient Consent Return, Fraud Reports & Complaints ----------

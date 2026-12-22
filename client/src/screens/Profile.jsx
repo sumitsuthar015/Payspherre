@@ -5,6 +5,7 @@ import PinPad from '../components/PinPad.jsx';
 import MyQr from './MyQr.jsx';
 import { initialsOf } from './Home.jsx';
 import { api, rupees, useRun } from '../lib/ui.jsx';
+import { APP_BUILD_ID, checkForUpdatesNow, promptInstall, subscribeInstallState } from '../lib/pwa.js';
 import AutoPay from './AutoPay.jsx';
 import PinManager from './PinManager.jsx';
 import ScheduledPayments from './ScheduledPayments.jsx';
@@ -129,12 +130,26 @@ export default function Profile({ me, accounts, onAdd, onBalance, onPrimary, onS
   const [freezeError, runFreeze] = useRun(logout);
   const [activeMandates, setActiveMandates] = useState(0);
   const [settingsOpen, setSettingsOpen] = useState(section === 'settings');
+  const [installState, setInstallState] = useState({ canInstall: false, standalone: false, showIosHint: false });
+  const [updateMsg, setUpdateMsg] = useState('');
   const [logoutError, runLogout] = useRun(logout);
   const updateMandateCount = useCallback((count) => setActiveMandates(count), []);
   const close = () => { setOpen(null); setAccount(null); setFreezing(null); setFreezePin(''); };
+  useEffect(() => subscribeInstallState(setInstallState), []);
   useEffect(() => {
     api('/upi/mandates', { token }).then((rows) => setActiveMandates(rows.filter((m) => m.status === 'active').length)).catch(() => {});
   }, [token]);
+
+  const checkUpdates = async () => {
+    setUpdateMsg('Checking for updates…');
+    const res = await checkForUpdatesNow();
+    setUpdateMsg(
+      res.status === 'updating' ? 'Update found — applying automatically…'
+        : res.status === 'up-to-date' ? `You’re on the latest version (${res.currentVersion}).`
+          : res.status === 'dev' ? 'Auto-updates run in the production build.'
+            : 'Offline — reconnect to check for updates.',
+    );
+  };
 
   const confirmFreeze = (enteredPin) => runFreeze(async () => {
     setFreezeBusy(true);
@@ -244,6 +259,15 @@ export default function Profile({ me, accounts, onAdd, onBalance, onPrimary, onS
         <Sheet title="Help & support" close={close}>
           <p className="muted">PaySphere is a demo. All banks, money and billers are fake.</p>
           <p className="muted">Change your PIN with your current PIN, or reset it by verifying your linked demo debit card in Manage UPI PIN.</p>
+          <p className="muted mono">App build: {APP_BUILD_ID}{installState.standalone ? ' · Installed PWA' : ''}</p>
+          {installState.canInstall && (
+            <button type="button" onClick={() => promptInstall()}>Install PaySphere app</button>
+          )}
+          {installState.showIosHint && (
+            <p className="notice">To install on iPhone/iPad: tap Share in Safari, then choose Add to Home Screen.</p>
+          )}
+          <button type="button" className="ghost" onClick={checkUpdates}>Check for updates</button>
+          {updateMsg && <p className="notice">{updateMsg}</p>}
           <a className="app-link plain" href="/">Go to demo bank</a>
           <button onClick={signOut}>Log out</button>
           <button className="ghost" onClick={() => runLogout(async () => { await api('/upi/logout-all', { token, body: {} }); signOut(); })}>Log out all devices</button>

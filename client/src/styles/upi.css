@@ -3498,6 +3498,21 @@ dialog.sheet:modal {
   background: var(--warn-soft);
 }
 
+.live-confirm-banner {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border-color: color-mix(in srgb, var(--good) 40%, var(--border));
+  background: var(--good-soft);
+  color: var(--text);
+}
+
+.live-confirm-banner b {
+  color: var(--good);
+  display: block;
+}
+
 /* Centered dialog presentation on tablet/desktop */
 @media (min-width: 600px) {
   dialog.sheet {

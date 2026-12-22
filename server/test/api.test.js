@@ -340,4 +340,41 @@ test('API payment debits and credits accounts in a database transaction', { skip
   assert.equal(recReport.status, 200);
   assert.equal(recReport.data.overall.balanced, true);
   assert.equal(recReport.data.overall.mismatches.length, 0);
+
+  // Phase 6: RRN / responseCode + signed async bank webhook settles CREDIT_PENDING idempotently
+  assert.match(paid.data.rrn, /^\d{12}$/);
+  assert.equal(paid.data.responseCode, '00');
+  const { signBankWebhook } = await import('../src/utils/bankProtocol.js');
+  await modelModule.Account.updateOne({ _id: sender.account.id }, { $set: { status: 'active' } });
+  sim.setSimulatorState({ delayCredit: true });
+  const hookPending = await request(base, '/upi/pay', { token: senderUpi.token, body: {
+    to: receiverUpi.upiId, accountId: sender.account.id, amountPaise: 300, pin: '123456', requestId: 'api-test-webhook-1',
+  } });
+  sim.resetSimulator();
+  assert.equal(hookPending.data.state, 'CREDIT_PENDING');
+  assert.equal(hookPending.data.responseCode, '91');
+  const hookPayload = JSON.stringify({
+    eventId: 'evt-api-test-1',
+    eventType: 'CREDIT_CONFIRMED',
+    txnId: hookPending.data.txnId,
+    rrn: hookPending.data.rrn,
+    bankRefId: 'EXT-CB-1',
+  });
+  const ts = String(Math.floor(Date.now() / 1000));
+  const hookSig = signBankWebhook(hookPayload, ts, process.env.BANK_WEBHOOK_SECRET || process.env.SESSION_SECRET);
+  const hook1 = await fetch(`${base}/upi/webhooks/bank`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Webhook-Timestamp': ts, 'X-Bank-Signature': hookSig },
+    body: hookPayload,
+  });
+  assert.equal(hook1.status, 200);
+  assert.equal((await hook1.json()).outcome, 'SUCCESS');
+  // Replayed signed webhook must be idempotent
+  const hook2 = await fetch(`${base}/upi/webhooks/bank`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Webhook-Timestamp': ts, 'X-Bank-Signature': hookSig },
+    body: hookPayload,
+  });
+  assert.equal((await hook2.json()).duplicate, true);
+  assert.equal(await modelModule.JournalEntry.countDocuments({ txnId: hookPending.data.txnId, purpose: 'PAYMENT_CREDIT' }), 1);
 });

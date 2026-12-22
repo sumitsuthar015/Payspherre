@@ -53,6 +53,9 @@ export default function Receipt({ transaction, token, accounts = [], isMerchant 
   const details = [
     'PaySphere demo receipt',
     `Transaction ID: ${reference}`,
+    shown.rrn ? `RRN: ${shown.rrn}` : '',
+    shown.utr ? `UTR: ${shown.utr}` : '',
+    shown.responseCode ? `Response Code: ${shown.responseCode}` : '',
     `State: ${shown.state || shown.status}`,
     `Status: ${shown.status}`,
     `Type: ${direction}`,
@@ -159,6 +162,9 @@ export default function Receipt({ transaction, token, accounts = [], isMerchant 
           <dl>
             <div><dt>Status</dt><dd>{shown.status}{shown.state && ` (${shown.state})`}</dd></div>
             <div><dt>Transaction ID</dt><dd className="mono">{reference}</dd></div>
+            {shown.rrn && <div><dt>RRN</dt><dd className="mono">{shown.rrn}</dd></div>}
+            {shown.utr && <div><dt>UTR</dt><dd className="mono">{shown.utr}</dd></div>}
+            {shown.responseCode && <div><dt>Resp code</dt><dd className="mono">{shown.responseCode}</dd></div>}
             {shown.upiId && <div><dt>UPI ID</dt><dd className="mono">{shown.upiId}</dd></div>}
             {shown.mcc && <div><dt>MCC</dt><dd className="mono">{shown.mcc}</dd></div>}
             {refundedPaise > 0 && <div><dt>Refunded</dt><dd>{rupees(refundedPaise)} (left: {rupees(remainingPaise)})</dd></div>}

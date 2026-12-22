@@ -56,6 +56,8 @@ export function TransactionsTab({ token, logout }) {
           <div className="ops-kv">
             <div><small>Amount</small><b>{rupees(detail.payment.amountPaise)}</b></div>
             <div><small>Refunded</small><b>{rupees(detail.payment.refundedPaise || 0)}</b></div>
+            <div><small>RRN / Resp code</small><b className="mono">{detail.payment.rrn || '—'} · {detail.payment.responseCode || '—'}</b></div>
+            <div><small>UTR</small><b className="mono">{detail.payment.utr || '—'}</b></div>
             <div><small>Payer</small><b>{detail.payment.payerName}</b></div>
             <div><small>Payee</small><b>{detail.payment.payeeName}{detail.payment.mcc ? ` (MCC ${detail.payment.mcc})` : ''}</b></div>
             <div><small>Attempts (Credit / Rev)</small><b>{detail.payment.creditAttempts} / {detail.payment.reversalAttempts}</b></div>
@@ -133,7 +135,7 @@ export function TransactionsTab({ token, logout }) {
             {rows.length === 0 && <tr><td colSpan={7} className="muted">No matching transactions.</td></tr>}
             {rows.map((r) => (
               <tr key={r.id}>
-                <td className="mono">{r.txnId}</td>
+                <td className="mono">{r.txnId}{r.rrn && <small className="muted" style={{ display: 'block' }}>RRN {r.rrn}</small>}</td>
                 <td>{r.payerName} → {r.payeeName}</td>
                 <td>{rupees(r.amountPaise)}</td>
                 <td><span className={`badge ${r.status === 'success' ? 'ok' : r.status === 'failed' ? 'bad' : ''}`}>{r.state}</span></td>

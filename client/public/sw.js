@@ -128,9 +128,10 @@ self.addEventListener('fetch', (event) => {
   if (request.method !== 'GET') return;
 
   const url = new URL(request.url);
-  // Strictly skip cross-origin requests, APIs, SSE streams, and authenticated fetches
+  // Strictly skip cross-origin requests, APIs, live version checks, SSE streams, and authenticated fetches
   if (url.origin !== self.location.origin) return;
   if (url.pathname.startsWith('/api/')) return;
+  if (url.pathname === '/version.json') return;
   if (request.headers.has('Authorization')) return;
   if (request.headers.get('Accept')?.includes('text/event-stream')) return;
 

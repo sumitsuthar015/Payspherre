@@ -83,12 +83,10 @@ more.post('/statement', allow('upi'), async (req, res) => {
   res.json(await bankService.getStatement(req.user.id, accountId));
 });
 
-// Everyone this user has paid, been paid by or chatted with, latest first
-more.get('/people', allow('upi'), async (req, res) => {
-  const me = req.user.id;
+export async function loadPeople(me) {
   const [payments, messages] = await Promise.all([
-    Payment.find({ status: 'success', self: { $ne: true }, payee: { $exists: true }, $or: [{ payer: me }, { payee: me }] }).sort({ createdAt: -1 }).limit(100),
-    Message.find({ $or: [{ from: me }, { to: me }] }).sort({ createdAt: -1 }).limit(100),
+    Payment.find({ status: 'success', self: { $ne: true }, payee: { $exists: true }, $or: [{ payer: me }, { payee: me }] }).sort({ createdAt: -1 }).limit(100).lean(),
+    Message.find({ $or: [{ from: me }, { to: me }] }).sort({ createdAt: -1 }).limit(100).lean(),
   ]);
   const contacts = [
     ...payments.map((p) => ({ id: String(String(p.payer) === me ? p.payee : p.payer), at: p.createdAt })),
@@ -96,18 +94,23 @@ more.get('/people', allow('upi'), async (req, res) => {
   ].sort((a, b) => b.at - a.at);
   const ids = [...new Set(contacts.map((c) => c.id))];
   const [profiles, customers] = ids.length ? await Promise.all([
-    UpiProfile.find({ customer: { $in: ids } }).select('customer upiId'),
-    Customer.find({ _id: { $in: ids } }).select('name'),
+    UpiProfile.find({ customer: { $in: ids } }).select('customer upiId').lean(),
+    Customer.find({ _id: { $in: ids } }).select('name').lean(),
   ]) : [[], []];
   const profileById = new Map(profiles.map((p) => [String(p.customer), p.upiId]));
-  const nameById = new Map(customers.map((c) => [c.id, c.name]));
+  const nameById = new Map(customers.map((c) => [String(c._id), c.name]));
   const people = [];
   for (const id of ids) {
     const upiId = profileById.get(id);
     if (upiId) people.push({ upiId, name: nameById.get(id) || 'PaySphere user' });
     if (people.length === 8) break;
   }
-  res.json(people);
+  return people;
+}
+
+// Everyone this user has paid, been paid by or chatted with, latest first
+more.get('/people', allow('upi'), async (req, res) => {
+  res.json(await loadPeople(req.user.id));
 });
 
 async function findPeer(upiId, myId) {
@@ -272,9 +275,13 @@ more.post('/requests/:id/respond', allow('upi'), async (req, res) => {
   res.json({ status: 'accepted', paymentId: payment.id, txnId });
 });
 
+export async function loadNotifications(userId) {
+  const rows = await Notification.find({ user: userId }).sort({ createdAt: -1 }).limit(40).lean();
+  return rows.map((n) => ({ id: String(n._id), type: n.type, title: n.title, body: n.body, requestId: n.request ? String(n.request) : null, read: Boolean(n.readAt), at: n.createdAt }));
+}
+
 more.get('/notifications', allow('upi'), async (req, res) => {
-  const rows = await Notification.find({ user: req.user.id }).sort({ createdAt: -1 }).limit(40);
-  res.json(rows.map((n) => ({ id: n.id, type: n.type, title: n.title, body: n.body, requestId: n.request ? String(n.request) : null, read: Boolean(n.readAt), at: n.createdAt })));
+  res.json(await loadNotifications(req.user.id));
 });
 
 more.post('/notifications/read', allow('upi'), async (req, res) => {

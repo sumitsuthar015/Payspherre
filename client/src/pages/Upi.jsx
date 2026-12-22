@@ -173,6 +173,7 @@ function App({ token, logout, signOut, lockApp, pinOn, onPinSet, onPinRemoved, n
   const [qrOpen, setQrOpen] = useState(false);
   const [pendingBanner, setPendingBanner] = useState(null);
   const [checkingPending, setCheckingPending] = useState(false);
+  const [liveAlert, setLiveAlert] = useState(null);
   useRipple();
   const [error, run] = useRun(logout);
   useEffect(() => { deviceAlertsRef.current = deviceAlerts; }, [deviceAlerts]);
@@ -196,9 +197,14 @@ function App({ token, logout, signOut, lockApp, pinOn, onPinSet, onPinRemoved, n
   }, [token]);
 
   useEffect(() => {
-    let saved = null;
-    try { saved = localStorage.getItem('ps-pending-txn'); } catch { /* ignore */ }
-    if (saved) checkPendingTxn(saved);
+    const checkSaved = () => {
+      let saved = null;
+      try { saved = localStorage.getItem('ps-pending-txn'); } catch { /* ignore */ }
+      if (saved) checkPendingTxn(saved);
+    };
+    checkSaved();
+    window.addEventListener('paysphere:online', checkSaved);
+    return () => window.removeEventListener('paysphere:online', checkSaved);
   }, [checkPendingTxn]);
   const load = useCallback(async () => {
     const [profile, rows, contacts, alerts, shops] = await Promise.all([
@@ -238,6 +244,24 @@ function App({ token, logout, signOut, lockApp, pinOn, onPinSet, onPinRemoved, n
               if (!data) continue;
               const event = JSON.parse(data);
               window.dispatchEvent(new CustomEvent('paysphere:live', { detail: event }));
+              if (event.type === 'payment' || event.type === 'refund') {
+                setLiveAlert(event);
+                run(load);
+                try {
+                  const ctx = new (window.AudioContext || window.webkitAudioContext)();
+                  const nowT = ctx.currentTime;
+                  for (const [freq, offset] of [[660, 0], [880, 0.12]]) {
+                    const osc = ctx.createOscillator();
+                    const gain = ctx.createGain();
+                    osc.type = 'sine'; osc.frequency.setValueAtTime(freq, nowT + offset);
+                    gain.gain.setValueAtTime(0.08, nowT + offset);
+                    gain.gain.exponentialRampToValueAtTime(0.001, nowT + offset + 0.16);
+                    osc.connect(gain); gain.connect(ctx.destination);
+                    osc.start(nowT + offset); osc.stop(nowT + offset + 0.18);
+                  }
+                  setTimeout(() => ctx.close().catch(() => {}), 500);
+                } catch { /* audio blocked before user gesture */ }
+              }
               if (deviceAlertsRef.current && 'Notification' in window && Notification.permission === 'granted') {
                 const options = { body: event.body || 'You have a new PaySphere update.', icon: '/paysphere-192.png', tag: event.id };
                 navigator.serviceWorker?.getRegistration().then((registration) => registration
@@ -333,6 +357,15 @@ function App({ token, logout, signOut, lockApp, pinOn, onPinSet, onPinRemoved, n
     <>
       <Brand initials={initials} notifications={notifications} onNotifications={readNotifications} onProfile={openProfile} />
       <div className="body">
+        {liveAlert && (
+          <div className="card live-confirm-banner" role="status" aria-live="polite">
+            <div>
+              <b>✓ {liveAlert.title || 'Payment confirmed'}</b>
+              <p>{liveAlert.body}</p>
+            </div>
+            <button type="button" className="chip" onClick={() => setLiveAlert(null)}>OK</button>
+          </div>
+        )}
         {pendingBanner && (
           <div className="card pending-reopen-banner" role="status">
             <div>

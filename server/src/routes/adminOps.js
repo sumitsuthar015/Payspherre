@@ -12,14 +12,19 @@ import {
   PaymentEvent,
   ReconciliationRun,
   Refund,
+  ServiceMessageLog,
+  SwitchTransaction,
 } from '../models/index.js';
 import { allow, str, HttpError } from '../middleware/auth.js';
 import { isValidPaise } from '../utils/lib.js';
 import { advanceClockDays, advanceClockMs, getClockState, now as clockNow, resetClock } from '../utils/clock.js';
 import { istMidnight } from '../utils/schedule.js';
-import { computeLedgerBalanceReport } from '../services/ledger.js';
-import { reconcilePendingPayments } from '../services/reconciler.js';
+import { computeLedgerBalanceReport, computePerBankBalanceReport } from '../services/ledger.js';
+import { findSwitchLedgerMismatches, reconcilePendingPayments } from '../services/reconciler.js';
+import { computeInterBankSettlementMatrix } from '../services/switch/recovery.js';
 import { getSimulatorState, isSimulatorEnabled, resetSimulator, setSimulatorState } from '../services/simulator.js';
+import { getBreakerSnapshot, resetBreakers } from '../services/switch/circuitBreaker.js';
+import { backgroundQueue } from '../services/jobQueue.js';
 import * as bankService from '../services/bankService.js';
 
 export const adminOps = Router();
@@ -54,6 +59,9 @@ adminOps.get('/transactions', allow('employee', 'manager'), async (req, res) => 
   res.json(rows.map((p) => ({
     id: p.id,
     txnId: p.txnId || `PS-${p.id.toUpperCase()}`,
+    switchRefId: p.switchRefId || null,
+    remitterBankCode: p.remitterBankCode || null,
+    beneficiaryBankCode: p.beneficiaryBankCode || null,
     rrn: p.rrn || null,
     utr: p.utr || null,
     responseCode: p.responseCode || null,
@@ -93,10 +101,19 @@ adminOps.get('/transactions/:txnId', allow('employee', 'manager'), async (req, r
     Dispute.find({ txnId: canonicalTxn }).sort({ createdAt: -1 }),
     Refund.find({ txnId: canonicalTxn }).sort({ createdAt: -1 }),
   ]);
+  const traceTxnIds = [
+    canonicalTxn,
+    ...refunds.map((r) => r.refundId),
+    ...disputes.map((d) => d.returnTxnId).filter(Boolean),
+  ];
+  const messages = await ServiceMessageLog.find({ txnId: { $in: traceTxnIds } }).sort({ createdAt: 1 }).lean();
   res.json({
     payment: {
       id: payment.id,
       txnId: canonicalTxn,
+      switchRefId: payment.switchRefId || null,
+      remitterBankCode: payment.remitterBankCode || null,
+      beneficiaryBankCode: payment.beneficiaryBankCode || null,
       rrn: payment.rrn || null,
       utr: payment.utr || null,
       bankRefId: payment.bankRefId || null,
@@ -134,10 +151,24 @@ adminOps.get('/transactions/:txnId', allow('employee', 'manager'), async (req, r
     journals: journals.map((j) => ({
       journalId: j.journalId,
       txnId: j.txnId,
+      bankCode: j.bankCode || 'LEGACY',
       purpose: j.purpose,
       note: j.note || '',
       lines: j.lines,
       at: j.createdAt,
+    })),
+    messages: messages.map((m) => ({
+      msgId: m.msgId,
+      msgType: m.msgType,
+      source: m.source,
+      target: m.target,
+      txnId: m.txnId,
+      responseCode: m.responseCode || null,
+      status: m.status || null,
+      verified: Boolean(m.verified),
+      latencyMs: m.latencyMs || 0,
+      summary: m.summary || '',
+      at: m.createdAt,
     })),
     disputes: disputes.map((d) => ({
       ticketId: d.ticketId,
@@ -350,19 +381,72 @@ adminOps.post('/adjustments/:id/reject', allow('manager'), async (req, res) => {
 // ---------- Reconciliation & Daily Ledger Balance Report ----------
 adminOps.get('/reports/reconciliation', allow('employee', 'manager'), async (_req, res) => {
   const realToday = istMidnight(new Date());
-  const [runs, todayEntries, allEntries] = await Promise.all([
+  // Single JournalEntry query replaces scanning the full collection twice (today vs overall)
+  const [runs, allEntries, switchTxns] = await Promise.all([
     ReconciliationRun.find().sort({ createdAt: -1 }).limit(20).lean(),
-    JournalEntry.find({ createdAt: { $gte: realToday } }).select('journalId txnId purpose lines').lean(),
-    JournalEntry.find().select('journalId txnId purpose lines').lean(),
+    JournalEntry.find().select('journalId txnId bankCode purpose lines createdAt').lean(),
+    SwitchTransaction.find().sort({ createdAt: -1 }).limit(500).select('switchRefId txnId state').lean(),
   ]);
+  const todayEntries = allEntries.filter((e) => e.createdAt && new Date(e.createdAt) >= realToday);
+  let switchMismatches = [];
+  if (switchTxns.length > 0) {
+    const txnIds = switchTxns.map((s) => s.txnId);
+    const payments = await Payment.find({ txnId: { $in: txnIds } }).select('txnId state').lean();
+    const paymentsByTxnId = new Map(payments.map((p) => [p.txnId, p]));
+    const journalsByTxnId = new Map();
+    for (const j of allEntries) {
+      if (!journalsByTxnId.has(j.txnId)) journalsByTxnId.set(j.txnId, []);
+      journalsByTxnId.get(j.txnId).push(j);
+    }
+    switchMismatches = findSwitchLedgerMismatches(switchTxns, paymentsByTxnId, journalsByTxnId);
+  }
   res.json({
     today: computeLedgerBalanceReport(todayEntries),
+    todayPerBank: computePerBankBalanceReport(todayEntries),
     overall: computeLedgerBalanceReport(allEntries),
+    perBank: computePerBankBalanceReport(allEntries),
+    switchMismatches,
     runs,
   });
 });
 
+// Per-bank ledger totals, inter-bank bilateral settlement matrix, Switch-vs-Bank mismatches, breakers & queue
+adminOps.get('/reports/settlement', allow('employee', 'manager'), async (_req, res) => {
+  const [allEntries, switchTxns] = await Promise.all([
+    JournalEntry.find().select('journalId txnId bankCode purpose lines createdAt').lean(),
+    SwitchTransaction.find().sort({ createdAt: -1 }).limit(1000).select('switchRefId txnId remitterBankCode beneficiaryBankCode amountPaise state').lean(),
+  ]);
+  let switchMismatches = [];
+  if (switchTxns.length > 0) {
+    const txnIds = switchTxns.map((s) => s.txnId);
+    const payments = await Payment.find({ txnId: { $in: txnIds } }).select('txnId state').lean();
+    const paymentsByTxnId = new Map(payments.map((p) => [p.txnId, p]));
+    const journalsByTxnId = new Map();
+    for (const j of allEntries) {
+      if (!journalsByTxnId.has(j.txnId)) journalsByTxnId.set(j.txnId, []);
+      journalsByTxnId.get(j.txnId).push(j);
+    }
+    switchMismatches = findSwitchLedgerMismatches(switchTxns, paymentsByTxnId, journalsByTxnId);
+  }
+  res.json({
+    perBank: computePerBankBalanceReport(allEntries),
+    settlement: computeInterBankSettlementMatrix(switchTxns),
+    switchMismatches,
+    breakers: getBreakerSnapshot(),
+    queue: backgroundQueue.getStats(),
+  });
+});
+
 adminOps.post('/reconcile/run', allow('manager'), async (req, res) => {
+  if (req.body.async === true) {
+    const queued = backgroundQueue.enqueue(
+      'reconcile-run',
+      () => reconcilePendingPayments(),
+      { dedupeKey: 'reconcile-run' },
+    );
+    await audit(req.user.id, 'reconcile.enqueue', 'reconciliation', 'queue', 'Queued async reconciliation job', queued);
+    return res.status(202).json({ ...queued, queue: backgroundQueue.getStats() });
+  }
   const run = await reconcilePendingPayments();
   await audit(
     req.user.id,
@@ -381,13 +465,24 @@ adminOps.get('/simulator', allow('employee', 'manager'), (_req, res) => {
     enabled: isSimulatorEnabled(),
     state: getSimulatorState(),
     clock: getClockState(),
+    breakers: getBreakerSnapshot(),
+    queue: backgroundQueue.getStats(),
   });
 });
 
 adminOps.post('/simulator', allow('manager'), async (req, res) => {
-  const next = req.body.reset === true ? resetSimulator() : setSimulatorState(req.body);
+  const next = req.body.reset === true ? (resetBreakers(), resetSimulator()) : setSimulatorState(req.body);
+  if (req.body.resetBreakers === true) {
+    resetBreakers(req.body.bankCode);
+  }
   await audit(req.user.id, 'simulator.update', 'simulator', 'global', 'Updated demo failure simulator flags', next);
-  res.json({ enabled: isSimulatorEnabled(), state: next, clock: getClockState() });
+  res.json({
+    enabled: isSimulatorEnabled(),
+    state: next,
+    clock: getClockState(),
+    breakers: getBreakerSnapshot(),
+    queue: backgroundQueue.getStats(),
+  });
 });
 
 adminOps.post('/clock', allow('manager'), async (req, res) => {

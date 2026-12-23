@@ -108,19 +108,63 @@ export function AppSettings() {
   };
   return <div className="settings-panel">
     <section className="setting-group">
-      <div className="setting-title"><b>Appearance</b><small>Theme</small></div>
-      <div className="setting-choices">{[['light', 'Light'], ['dark', 'Dark'], ['system', 'System']].map(([value, label]) =>
-        <button type="button" key={value} className={theme === value ? 'chip on' : 'chip'} onClick={() => setTheme(value)}>{label}</button>)}</div>
-      {theme === 'system' && <small className="muted">Use your device theme</small>}
+      <div className="setting-title">
+        <b>Appearance</b>
+        <small>{theme === 'system' ? 'Use your device theme' : 'Theme'}</small>
+      </div>
+      <div className="setting-choices" role="group" aria-label="Theme">
+        {[['light', 'Light'], ['dark', 'Dark'], ['system', 'System']].map(([value, label]) => (
+          <button
+            type="button"
+            key={value}
+            aria-pressed={theme === value}
+            className={theme === value ? 'setting-seg active' : 'setting-seg'}
+            onClick={() => setTheme(value)}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
     </section>
     <section className="setting-group">
-      <div className="setting-title"><b>Language</b></div>
-      <div className="setting-choices">{[['en', 'English'], ['hi', 'हिन्दी']].map(([value, label]) =>
-        <button type="button" key={value} className={language === value ? 'chip on' : 'chip'} onClick={() => setLanguage(value)}>{label}</button>)}</div>
+      <div className="setting-title">
+        <b>Language</b>
+      </div>
+      <div className="setting-choices" role="group" aria-label="Language">
+        {[['en', 'English'], ['hi', 'हिन्दी']].map(([value, label]) => (
+          <button
+            type="button"
+            key={value}
+            aria-pressed={language === value}
+            className={language === value ? 'setting-seg active' : 'setting-seg'}
+            onClick={() => setLanguage(value)}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
     </section>
-    <label className="setting-toggle"><span><b>Hide amounts in activity</b><small>Mask amounts in transaction lists</small></span><input type="checkbox" checked={hideActivityAmounts} onChange={(e) => setHideActivityAmounts(e.target.checked)} /></label>
-    <label className="setting-toggle"><span><b>Reduce motion</b><small>Use simpler animations</small></span><input type="checkbox" checked={reduceMotion} onChange={(e) => setReduceMotion(e.target.checked)} /></label>
-    <label className="setting-toggle"><span><b>Device notifications</b><small>Show alerts while the app is open</small></span><input type="checkbox" checked={deviceAlerts} onChange={(e) => enableAlerts(e.target.checked)} /></label>
-    {message && <small className="error">{message}</small>}
+    <label className="setting-toggle">
+      <span className="setting-copy">
+        <b>Hide amounts in activity</b>
+        <small>Mask amounts in transaction lists</small>
+      </span>
+      <input className="setting-switch" type="checkbox" role="switch" checked={hideActivityAmounts} onChange={(e) => setHideActivityAmounts(e.target.checked)} />
+    </label>
+    <label className="setting-toggle">
+      <span className="setting-copy">
+        <b>Reduce motion</b>
+        <small>Use simpler animations</small>
+      </span>
+      <input className="setting-switch" type="checkbox" role="switch" checked={reduceMotion} onChange={(e) => setReduceMotion(e.target.checked)} />
+    </label>
+    <label className="setting-toggle">
+      <span className="setting-copy">
+        <b>Device notifications</b>
+        <small>Show alerts while the app is open</small>
+      </span>
+      <input className="setting-switch" type="checkbox" role="switch" checked={deviceAlerts} onChange={(e) => enableAlerts(e.target.checked)} />
+    </label>
+    {message && <small className="error setting-msg" role="status">{message}</small>}
   </div>;
 }

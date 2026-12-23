@@ -12,7 +12,11 @@ export default function Sheet({ title, close, children }) {
   useEffect(() => {
     const dialog = ref.current;
     if (!dialog) return undefined;
-    if (!dialog.open) dialog.showModal();
+    if (!dialog.open) {
+      dialog.showModal();
+      const target = dialog.querySelector('[data-dialog-autofocus]');
+      if (target) target.focus({ preventScroll: true });
+    }
 
     const handleClose = () => {
       dialog.returnValue = '';

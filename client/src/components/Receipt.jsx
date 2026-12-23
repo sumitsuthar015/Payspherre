@@ -53,6 +53,8 @@ export default function Receipt({ transaction, token, accounts = [], isMerchant 
   const details = [
     'PaySphere demo receipt',
     `Transaction ID: ${reference}`,
+    shown.switchRefId ? `Switch Ref: ${shown.switchRefId}` : '',
+    shown.remitterBankCode && shown.beneficiaryBankCode ? `Switch Route: ${shown.remitterBankCode} -> ${shown.beneficiaryBankCode}` : '',
     shown.rrn ? `RRN: ${shown.rrn}` : '',
     shown.utr ? `UTR: ${shown.utr}` : '',
     shown.responseCode ? `Response Code: ${shown.responseCode}` : '',
@@ -162,6 +164,10 @@ export default function Receipt({ transaction, token, accounts = [], isMerchant 
           <dl>
             <div><dt>Status</dt><dd>{shown.status}{shown.state && ` (${shown.state})`}</dd></div>
             <div><dt>Transaction ID</dt><dd className="mono">{reference}</dd></div>
+            {shown.switchRefId && <div><dt>Switch Ref</dt><dd className="mono">{shown.switchRefId}</dd></div>}
+            {shown.remitterBankCode && shown.beneficiaryBankCode && (
+              <div><dt>Switch route</dt><dd className="mono">{shown.remitterBankCode} → {shown.beneficiaryBankCode}</dd></div>
+            )}
             {shown.rrn && <div><dt>RRN</dt><dd className="mono">{shown.rrn}</dd></div>}
             {shown.utr && <div><dt>UTR</dt><dd className="mono">{shown.utr}</dd></div>}
             {shown.responseCode && <div><dt>Resp code</dt><dd className="mono">{shown.responseCode}</dd></div>}

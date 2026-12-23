@@ -97,8 +97,15 @@ function BlockedSheet({ token, logout, close }) {
   useEffect(() => { run(load); }, [load]);
 
   const unblock = (upiId) => run(async () => {
-    await api(`/upi/block/${encodeURIComponent(upiId)}`, { token, method: 'DELETE' });
-    await load();
+    const prev = rows;
+    // Optimistic UI: remove immediately and restore if the server request fails
+    setRows((curr) => curr.filter((r) => r.upiId !== upiId));
+    try {
+      await api(`/upi/block/${encodeURIComponent(upiId)}`, { token, method: 'DELETE' });
+    } catch (err) {
+      setRows(prev);
+      throw err;
+    }
   });
 
   return (
@@ -121,20 +128,28 @@ function BlockedSheet({ token, logout, close }) {
   );
 }
 
-export default function Profile({ me, accounts, onAdd, onBalance, onPrimary, onStatement, onRefresh, logout, token, signOut, lockApp, pinOn, onPinSet, onPinRemoved, section }) {
+export default function Profile({ me, accounts, verifiedBalances = {}, onHideBalance, onAdd, onBalance, onPrimary, onStatement, onRefresh, logout, token, signOut, lockApp, pinOn, onPinSet, onPinRemoved, section }) {
   const [open, setOpen] = useState(null); // which panel is showing
-  const [account, setAccount] = useState(null);
+  const [selectedAcct, setSelectedAcct] = useState(null);
   const [freezing, setFreezing] = useState(null);
   const [freezePin, setFreezePin] = useState('');
   const [freezeBusy, setFreezeBusy] = useState(false);
   const [freezeError, runFreeze] = useRun(logout);
   const [activeMandates, setActiveMandates] = useState(0);
   const [settingsOpen, setSettingsOpen] = useState(section === 'settings');
+  const [copiedUpi, setCopiedUpi] = useState(false);
   const [installState, setInstallState] = useState({ canInstall: false, standalone: false, showIosHint: false });
   const [updateMsg, setUpdateMsg] = useState('');
   const [logoutError, runLogout] = useRun(logout);
   const updateMandateCount = useCallback((count) => setActiveMandates(count), []);
-  const close = () => { setOpen(null); setAccount(null); setFreezing(null); setFreezePin(''); };
+  const close = () => { setOpen(null); setSelectedAcct(null); setFreezing(null); setFreezePin(''); };
+  const copyUpi = () => {
+    if (!me.upiId) return;
+    navigator.clipboard?.writeText(me.upiId).catch(() => {});
+    setCopiedUpi(true);
+    setTimeout(() => setCopiedUpi(false), 1600);
+  };
+  useEffect(() => { setSettingsOpen(section === 'settings'); }, [section]);
   useEffect(() => subscribeInstallState(setInstallState), []);
   useEffect(() => {
     api('/upi/mandates', { token }).then((rows) => setActiveMandates(rows.filter((m) => m.status === 'active').length)).catch(() => {});
@@ -163,57 +178,175 @@ export default function Profile({ me, accounts, onAdd, onBalance, onPrimary, onS
     } finally { setFreezeBusy(false); }
   });
 
-  const menu = [
-    ['lock', `App lock PIN (${pinOn ? 'on' : 'off'})`, () => setOpen('applock')],
-    ['pin', 'Manage UPI PIN', () => setOpen('pin')],
-    ['alert', 'Disputes & tickets', () => setOpen('disputes')],
-    ['shield', 'Blocked payees', () => setOpen('blocked')],
-    ['repeat', `AutoPay mandates (${activeMandates} active)`, () => setOpen('autopay')],
-    ['calendar', 'Scheduled payments', () => setOpen('scheduled')],
-    ['help', 'Daily limit • ₹1,00,000', () => setOpen('limit')],
-    ['help', 'Help & support', () => setOpen('help')],
+  const securityMenu = [
+    { icon: 'lock', tone: pinOn ? 'ok' : 'sky', label: 'App lock PIN', meta: pinOn ? 'On' : 'Off', metaTone: pinOn ? 'ok' : 'muted', action: () => setOpen('applock') },
+    { icon: 'pin', tone: 'indigo', label: 'Manage UPI PIN', action: () => setOpen('pin') },
+    { icon: 'shield', tone: 'rose', label: 'Blocked payees', action: () => setOpen('blocked') },
+    { icon: 'alert', tone: 'amber', label: 'Disputes & tickets', action: () => setOpen('disputes') },
   ];
+  const paymentsMenu = [
+    { icon: 'repeat', tone: 'teal', label: 'AutoPay mandates', meta: activeMandates ? `${activeMandates} active` : 'None', metaTone: activeMandates ? 'primary' : 'muted', action: () => setOpen('autopay') },
+    { icon: 'calendar', tone: 'sky', label: 'Scheduled payments', action: () => setOpen('scheduled') },
+    { icon: 'cash', tone: 'indigo', label: 'Daily limit', meta: '₹1,00,000', metaTone: 'muted', action: () => setOpen('limit') },
+  ];
+  const renderMenuRow = ({ icon, tone, label, meta, metaTone, action }) => (
+    <button type="button" className="profile-menu-row" key={label} onClick={action}>
+      <i className={`menu-icon ${tone || 'sky'}`} aria-hidden="true"><Icon name={icon} /></i>
+      <span className="menu-label">{label}</span>
+      {meta && <em className={`menu-meta ${metaTone || 'muted'}`}>{meta}</em>}
+      <Icon name="next" />
+    </button>
+  );
 
   return (
     <div className="profile">
       <div className="who">
         <span className="avatar large">{initialsOf(me.name)}</span>
-        <div>
-          <h2>{me.name}</h2>
-          <p className="mono">{me.upiId}</p>
-          <p>+91 {me.mobile.slice(0, 5)} {me.mobile.slice(5)}</p>
+        <div className="who-info">
+          <div className="who-name-row">
+            <h2>{me.name}</h2>
+            <em className={`who-badge ${me.merchant ? 'merchant' : ''}`}>{me.merchant ? 'Merchant' : 'Verified UPI'}</em>
+          </div>
+          {me.upiId && (
+            <button type="button" className="who-upi-btn" onClick={copyUpi} aria-label="Copy UPI ID" title="Copy UPI ID">
+              <span className="mono">{me.upiId}</span>
+              <span className="who-copy-pill">{copiedUpi ? 'Copied' : 'Copy'}</span>
+            </button>
+          )}
+          <p className="who-mobile">+91 {me.mobile.slice(0, 5)} {me.mobile.slice(5)}</p>
         </div>
-        <button className="qr-button" aria-label="My QR code" onClick={() => setOpen('qr')}><Icon name="qr" /></button>
+        <button type="button" className="qr-button" aria-label="My QR code" title="My QR code" onClick={() => setOpen('qr')}><Icon name="qr" /></button>
       </div>
 
-      {section !== 'settings' && <><div className="heading"><h2>Bank accounts</h2><button onClick={onAdd}>+ Add bank</button></div>
-      <div className="list">
-        {accounts.map((a, i) => (
-          <button key={a.id} onClick={() => setAccount(a)}>
-            <i className={i === 0 ? 'bubble' : 'bubble plain'}><Icon name="bank" /></i>
-            <span>
-              <b>{a.bankName} •••• {a.last4}</b>
-              <small>
-                {i === 0 ? 'Primary UPI account · ' : ''}
-                {a.accountType === 'CURRENT' ? 'Current account' : 'Savings account'}
-                {a.status === 'frozen' ? ' · FROZEN' : ''}
-              </small>
-            </span>
-            {a.status === 'frozen' ? <em className="frozen-tag">Frozen</em> : i === 0 ? <em>Primary</em> : <Icon name="next" />}
-          </button>
-        ))}
-      </div>
+      {section !== 'settings' && <><div className="heading"><h2>Bank accounts</h2><button type="button" onClick={onAdd}>+ Add bank</button></div>
+      {section === 'accounts' ? (
+        <div className="upi-acct-list">
+          {accounts.map((a, i) => {
+            const shownBal = verifiedBalances[a.id];
+            const hasBal = typeof shownBal === 'number';
+            return (
+              <section key={a.id} className="upi-acct-card">
+                <div className="upi-acct-top">
+                  <i className={i === 0 ? 'bubble' : 'bubble plain'}><Icon name="bank" /></i>
+                  <div className="upi-acct-meta">
+                    <b>{a.bankName} <span className="acct-last4">•••• {a.last4}</span></b>
+                    <small className="upi-acct-sub">
+                      {i === 0 && <em className="primary-tag">Primary</em>}
+                      {a.status === 'frozen' && <em className="frozen-tag">Frozen</em>}
+                      <span>{a.accountType === 'CURRENT' ? 'Current' : 'Savings'}</span>
+                    </small>
+                  </div>
+                  <div className="upi-acct-bal-wrap">
+                    <strong className={hasBal ? 'upi-acct-bal' : 'upi-acct-bal masked'}>
+                      {hasBal ? rupees(shownBal) : '₹ ••••••'}
+                    </strong>
+                    {hasBal && (
+                      <button type="button" className="upi-acct-hide" onClick={() => onHideBalance?.(a.id)}>
+                        Hide
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="upi-acct-actions">
+                  <button type="button" onClick={() => onBalance(a)}>
+                    <Icon name="eye" />
+                    <span>{hasBal ? 'Refresh' : 'Check balance'}</span>
+                  </button>
+                  <button type="button" className="ghost" onClick={() => onStatement(a)}>
+                    <Icon name="bills" />
+                    <span>Statement</span>
+                  </button>
+                  {a.id !== accounts[0].id && a.status === 'active' && (
+                    <button type="button" className="ghost" onClick={() => onPrimary(a.id)}>
+                      Set primary
+                    </button>
+                  )}
+                  {a.status === 'active' && (
+                    <button type="button" className="ghost danger-btn acct-freeze-btn" onClick={() => { setFreezing(a); setFreezePin(''); }}>
+                      Freeze
+                    </button>
+                  )}
+                </div>
+                {a.status === 'frozen' && <p className="spoof-alert danger">This account is frozen. Contact demo bank staff to unfreeze.</p>}
+              </section>
+            );
+          })}
+        </div>
+      ) : (
+        <div className="list upi-acct-compact-list">
+          {accounts.map((a, i) => {
+            const shownBal = verifiedBalances[a.id];
+            const hasBal = typeof shownBal === 'number';
+            return (
+              <button type="button" key={a.id} className="upi-acct-row" onClick={() => setSelectedAcct(a)}>
+                <i className={i === 0 ? 'bubble' : 'bubble plain'} aria-hidden="true"><Icon name="bank" /></i>
+                <span className="upi-acct-row-meta">
+                  <b>{a.bankName} <span className="acct-last4">•••• {a.last4}</span></b>
+                  <small className="upi-acct-sub">
+                    {i === 0 && <em className="primary-tag">Primary</em>}
+                    {a.status === 'frozen' && <em className="frozen-tag">Frozen</em>}
+                    <span>{a.accountType === 'CURRENT' ? 'Current' : 'Savings'}</span>
+                  </small>
+                </span>
+                {hasBal && <strong className="upi-acct-row-bal">{rupees(shownBal)}</strong>}
+                <Icon name="next" />
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       </>}
       {section !== 'accounts' && <>
-      <div className="heading"><h2>UPI &amp; security</h2></div>
-      <div className="list menu">
-        <button aria-expanded={settingsOpen} onClick={() => setSettingsOpen((prev) => !prev)}><Icon name="sliders" /><span>App settings</span><Icon name="next" /></button>
-        {menu.map(([icon, label, action], idx) => (
-          <button key={`${icon}-${idx}`} onClick={action}><Icon name={icon} /><span>{label}</span><Icon name="next" /></button>
-        ))}
+      <div className="profile-section">
+        <div className="heading"><h2>Preferences</h2></div>
+        <div className="list menu">
+          <button
+            type="button"
+            className={`profile-menu-row settings-accordion-btn ${settingsOpen ? 'open' : ''}`}
+            aria-expanded={settingsOpen}
+            onClick={() => setSettingsOpen((prev) => !prev)}
+          >
+            <i className="menu-icon sky" aria-hidden="true"><Icon name="sliders" /></i>
+            <span className="menu-label">App settings</span>
+            <Icon name="next" />
+          </button>
+          {settingsOpen && <AppSettings />}
+        </div>
       </div>
-      {settingsOpen && <><AppSettings /><div className="list menu"><button onClick={() => setOpen('applock')}><Icon name="lock" /><span>App lock PIN • {pinOn ? 'On' : 'Off'}</span><Icon name="next" /></button></div></>}
+
+      <div className="profile-grid">
+        <div className="profile-section">
+          <div className="heading"><h2>Security</h2></div>
+          <div className="list menu">
+            {securityMenu.map(renderMenuRow)}
+          </div>
+        </div>
+
+        <div className="profile-section">
+          <div className="heading"><h2>Payments &amp; limits</h2></div>
+          <div className="list menu">
+            {paymentsMenu.map(renderMenuRow)}
+          </div>
+        </div>
+      </div>
+
+      <div className="profile-section">
+        <div className="heading"><h2>Support</h2></div>
+        <div className="list menu">
+          <button type="button" className="profile-menu-row" onClick={() => setOpen('help')}>
+            <i className="menu-icon sky" aria-hidden="true"><Icon name="help" /></i>
+            <span className="menu-label">Help &amp; support</span>
+            <Icon name="next" />
+          </button>
+          <button type="button" className="profile-menu-row logout-row" onClick={signOut}>
+            <i className="menu-icon bad" aria-hidden="true"><Icon name="lock" /></i>
+            <span className="menu-label">Log out</span>
+            <Icon name="next" />
+          </button>
+        </div>
+      </div>
       </>}
       {open === 'applock' && <AppLockPanel token={token} pinSet={pinOn} logout={logout} close={close} onPinSet={onPinSet} onPinRemoved={onPinRemoved} onLockNow={lockApp} />}
       {open === 'disputes' && <DisputesSheet token={token} accounts={accounts} logout={logout} onRefresh={onRefresh} close={close} />}
@@ -237,19 +370,31 @@ export default function Profile({ me, accounts, onAdd, onBalance, onPrimary, onS
         </Sheet>
       )}
 
-      {account && !freezing && (
-        <Sheet title={`${account.bankName} •••• ${account.last4}`} close={close}>
-          <button onClick={() => { onBalance(account); close(); }}>Check balance</button>
-          <button onClick={() => { onStatement(account); close(); }}>Bank statement</button>
-          {account.id !== accounts[0].id && account.status === 'active' && <button onClick={() => { onPrimary(account.id); close(); }}>Make primary</button>}
-          {account.status === 'active' && (
-            <button className="ghost danger-btn" onClick={() => { setFreezing(account); setFreezePin(''); setAccount(null); }}>
+      {selectedAcct && !freezing && (
+        <Sheet title={`${selectedAcct.bankName} •••• ${selectedAcct.last4}`} close={close}>
+          {typeof verifiedBalances[selectedAcct.id] === 'number' && (
+            <div className="upi-acct-sheet-bal">
+              <small className="muted">Available balance</small>
+              <strong>{rupees(verifiedBalances[selectedAcct.id])}</strong>
+              <button type="button" className="upi-acct-hide" onClick={() => onHideBalance?.(selectedAcct.id)}>Hide</button>
+            </div>
+          )}
+          <button type="button" onClick={() => { onBalance(selectedAcct); close(); }}>
+            {typeof verifiedBalances[selectedAcct.id] === 'number' ? 'Refresh balance' : 'Check balance'}
+          </button>
+          <button type="button" className="ghost" onClick={() => { onStatement(selectedAcct); close(); }}>Bank statement</button>
+          {selectedAcct.id !== accounts[0].id && selectedAcct.status === 'active' && (
+            <button type="button" className="ghost" onClick={() => { onPrimary(selectedAcct.id); close(); }}>Set as primary</button>
+          )}
+          {selectedAcct.status === 'active' && (
+            <button type="button" className="ghost danger-btn" onClick={() => { setFreezing(selectedAcct); setFreezePin(''); setSelectedAcct(null); }}>
               Freeze this account
             </button>
           )}
-          {account.status === 'frozen' && <p className="spoof-alert danger">This account is frozen. Contact demo bank staff to unfreeze.</p>}
+          {selectedAcct.status === 'frozen' && <p className="spoof-alert danger">This account is frozen. Contact demo bank staff to unfreeze.</p>}
         </Sheet>
       )}
+
       {open === 'qr' && <Sheet title="Receive money" close={close}><MyQr token={token} logout={logout} upiId={me.upiId} name={me.name} title={me.merchant ? 'Merchant QR code' : 'My QR code'} /></Sheet>}
       {open === 'autopay' && <AutoPay token={token} accounts={accounts} logout={logout} close={close} onCount={updateMandateCount} />}
       {open === 'pin' && <PinManager token={token} accounts={accounts} logout={logout} close={close} />}

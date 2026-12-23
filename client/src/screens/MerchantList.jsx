@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { Suspense, lazy, useState } from 'react';
 import Icon from '../components/Icon.jsx';
-import MyQr from './MyQr.jsx';
 import Sheet from '../components/Sheet.jsx';
+
+const MyQr = lazy(() => import('./MyQr.jsx'));
 
 export default function MerchantList({ token, logout, merchants, onPay }) {
   const [qrFor, setQrFor] = useState(null);
@@ -15,6 +16,6 @@ export default function MerchantList({ token, logout, merchants, onPay }) {
         <div className="merchant-actions"><button className="chip on" onClick={() => onPay(m.upiId)}>Pay shop</button><button className="chip" onClick={() => setQrFor(m)}><Icon name="qr" /> QR code</button></div>
       </article>)}
     </div>
-    {qrFor && <Sheet title={qrFor.name} close={() => setQrFor(null)}><MyQr token={token} logout={logout} upiId={qrFor.upiId} merchantUpiId={qrFor.upiId} name={qrFor.name} title="Merchant payment QR" /></Sheet>}
+    {qrFor && <Sheet title={qrFor.name} close={() => setQrFor(null)}><Suspense fallback={<p className="muted">Loading QR…</p>}><MyQr token={token} logout={logout} upiId={qrFor.upiId} merchantUpiId={qrFor.upiId} name={qrFor.name} title="Merchant payment QR" /></Suspense></Sheet>}
   </>;
 }

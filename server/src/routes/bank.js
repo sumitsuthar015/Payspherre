@@ -12,7 +12,10 @@ import * as bankService from '../services/bankService.js';
 
 export const bank = Router();
 
-bank.get('/banks', (req, res) => res.json(BANKS));
+bank.get('/banks', (_req, res) => {
+  res.setHeader('Cache-Control', 'public, max-age=3600, stale-while-revalidate=86400');
+  res.json(BANKS);
+});
 
 bank.post('/register', async (req, res) => {
   await attempt(`register:${req.ip}`, 15);
@@ -57,9 +60,23 @@ bank.post('/accounts', allow('customer'), async (req, res) => {
   res.status(201).json({ id: a.id, accountNumber: a.accountNumber, ifsc: a.ifsc, accountType: a.accountType, card });
 });
 
+async function loadBankMe(userId) {
+  const c = await Customer.findById(userId).select('name mobile email dob').lean();
+  return { name: c.name, mobile: c.mobile, email: c.email, hasDob: Boolean(c.dob) };
+}
+
 bank.get('/me', allow('customer'), async (req, res) => {
-  const c = await Customer.findById(req.user.id).select('name mobile email dob');
-  res.json({ name: c.name, mobile: c.mobile, email: c.email, hasDob: Boolean(c.dob) });
+  res.json(await loadBankMe(req.user.id));
+});
+
+// Single round-trip bootstrap for the demo bank portal (1 auth lookup instead of 3)
+bank.get('/bootstrap', allow('customer'), async (req, res) => {
+  const [me, accounts, fds] = await Promise.all([
+    loadBankMe(req.user.id),
+    Account.find({ customer: req.user.id }).select('-card.cvvHash').lean(),
+    FixedDeposit.find({ customer: req.user.id }).sort({ createdAt: -1 }).limit(100).lean(),
+  ]);
+  res.json({ me, banks: BANKS, accounts, fds });
 });
 
 // Profiles made before the age rule have no date of birth. It can be added once, with the password.
@@ -120,17 +137,17 @@ bank.post('/email', allow('customer'), async (req, res) => {
 });
 
 bank.get('/accounts', allow('customer'), async (req, res) => {
-  res.json(await Account.find({ customer: req.user.id }).select('-card.cvvHash'));
+  res.json(await Account.find({ customer: req.user.id }).select('-card.cvvHash').lean());
 });
 
 bank.get('/accounts/:id/statement', allow('customer'), async (req, res) => {
-  const a = await Account.findOne({ _id: req.params.id, customer: req.user.id });
+  const a = await Account.findOne({ _id: req.params.id, customer: req.user.id }).select('_id').lean();
   if (!a) throw new HttpError(404, 'Account not found');
-  res.json(await Ledger.find({ account: a.id }).sort({ createdAt: -1 }).limit(200));
+  res.json(await Ledger.find({ account: a._id }).sort({ createdAt: -1 }).limit(200).lean());
 });
 
 bank.get('/fds', allow('customer'), async (req, res) => {
-  const rows = await FixedDeposit.find({ customer: req.user.id }).sort({ createdAt: -1 }).limit(100);
+  const rows = await FixedDeposit.find({ customer: req.user.id }).sort({ createdAt: -1 }).limit(100).lean();
   res.json(rows);
 });
 

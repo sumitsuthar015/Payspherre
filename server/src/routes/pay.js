@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import bcrypt from 'bcryptjs';
 import mongoose from 'mongoose';
-import { UpiProfile, Payment, PaymentEvent, Notification, ScheduledPayment, QrCode, BlockedPayee, Dispute, Refund } from '../models/index.js';
+import { UpiProfile, Payment, PaymentEvent, Notification, ScheduledPayment, BlockedPayee, Dispute, Refund } from '../models/index.js';
 import { allow, str, HttpError } from '../middleware/auth.js';
 import { attempt, checkSecretAttempt, failSecretAttempt, clearSecretAttempt } from '../middleware/rateLimit.js';
 import { isValidPaise, isPin, isBillRef, BILLERS, demoBill } from '../utils/lib.js';
@@ -14,13 +14,13 @@ import {
   newTxnId,
   isValidIdempotencyKey,
 } from '../utils/paymentStates.js';
-import { hasJournalLeg, recordPaymentEvent, transitionPayment } from '../services/ledger.js';
+import { recordPaymentEvent } from '../services/ledger.js';
 import { generateRrn, RESPONSE_CODES, responseCodeForState } from '../utils/bankProtocol.js';
-import { assessPaymentRisk, isFirstTimePayeeFor } from '../services/risk.js';
-import { now as clockNow, reversalDeadlineFor } from '../utils/clock.js';
-import { shouldFailAfterDebit, shouldDelayCredit, isBankOffline } from '../services/simulator.js';
+import { isFirstTimePayeeFor } from '../services/risk.js';
 import { reconcileOnePayment } from '../services/reconciler.js';
 import * as bankService from '../services/bankService.js';
+import { initiatePay } from '../services/psp/payerPsp.js';
+import { resolveVpa } from '../services/switch/npciSwitch.js';
 
 export const pay = Router();
 export { DAILY_LIMIT, PER_PAYMENT_LIMIT };
@@ -54,20 +54,9 @@ export function readIdempotencyKey(req) {
   return key;
 }
 
-// "to" is a UPI ID or a registered 10-digit mobile number
+// "to" is a UPI ID or registered 10-digit mobile number; resolved via Demo NPCI Switch metadata directory
 export async function findPayee(to, myId) {
-  let profile;
-  if (/^\d{10}$/.test(to)) {
-    const c = await bankService.findCustomerByMobile(to);
-    profile = c && (await UpiProfile.findOne({ customer: c.id }));
-  } else {
-    profile = await UpiProfile.findOne({ upiId: to.toLowerCase() });
-  }
-  if (!profile?.links.length) throw new HttpError(404, 'No PaySphere user found');
-  if (String(profile.customer) === myId) throw new HttpError(400, 'You cannot pay yourself');
-  const customer = await bankService.getCustomer(profile.customer);
-  if (!customer) throw new HttpError(404, 'No PaySphere user found');
-  const account = await bankService.getAccountSummaryById(profile.links[0].account);
+  const { profile, customer, account } = await resolveVpa(to, myId);
   return { profile, name: customer.name, customer, account };
 }
 
@@ -85,6 +74,8 @@ pay.post('/lookup', allow('upi'), async (req, res) => {
     mcc: customer.merchantCode || null,
     verifiedMerchant: Boolean(customer.isMerchant && customer.merchantVerified),
     accountType: account?.accountType || 'SAVINGS',
+    bankCode: account?.bankCode || null,
+    bankName: account?.bankName || null,
     isFirstTimePayee,
     blockedByMe: Boolean(blockedByMe),
   });
@@ -149,6 +140,9 @@ export async function checkPin(customerId, accountId, pin) {
 export const formatPaymentReply = (p) => ({
   id: p.id,
   txnId: p.txnId || `PS-${p.id.toUpperCase()}`,
+  switchRefId: p.switchRefId || null,
+  remitterBankCode: p.remitterBankCode || null,
+  beneficiaryBankCode: p.beneficiaryBankCode || null,
   rrn: p.rrn || null,
   utr: p.utr || null,
   bankRefId: p.bankRefId || null,
@@ -247,10 +241,8 @@ export async function settle(res, record, moveMoney) {
   send(res, await Payment.findOne(key));
 }
 
-// Two-phase UPI P2P payment:
-//   TX1: validate + debit payer -> CLEARING (INITIATED -> DEBITED)
-//   TX2: debit CLEARING -> credit payee (DEBITED -> CREDITED -> SUCCESS)
-// Any failure AFTER TX1 leaves the payment in CREDIT_PENDING (never FAILED) for safe recovery/reconciliation.
+// UPI P2P payment routed through Payer PSP -> Demo NPCI Switch -> Remitter Bank / Beneficiary Bank.
+// PIN verification and balance mutations execute strictly inside the bank nodes over signed envelopes.
 pay.post('/pay', allow('upi'), async (req, res) => {
   const to = str(req.body.to, 'to');
   const accountId = str(req.body.accountId, 'accountId');
@@ -261,186 +253,24 @@ pay.post('/pay', allow('upi'), async (req, res) => {
   if (!isValidPaise(amountPaise)) throw new HttpError(400, 'Invalid amount');
   if (amountPaise > PER_PAYMENT_LIMIT) throw new HttpError(400, 'Per-payment limit of Rs 1,00,000 exceeded');
 
-  const mine = await checkPin(req.user.id, accountId, pin);
-
-  const key = { payer: req.user.id, requestId: idempotencyKey };
-  const earlier = await Payment.findOne(key);
-  if (earlier) return send(res, earlier);
-
-  const { profile: payee, name: payeeName, customer: payeeCustomer, account: payeeAccount } = await findPayee(to, req.user.id);
-  const [isBlocked, payerCustomer, risk] = await Promise.all([
-    BlockedPayee.exists({ owner: req.user.id, blockedCustomer: payee.customer }),
-    bankService.getCustomer(req.user.id),
-    assessPaymentRisk(req.user.id, payee.customer, amountPaise),
-  ]);
-  if (isBlocked) {
-    throw new HttpError(403, 'You have blocked this payee. Unblock them in Profile to pay.');
-  }
-  const { name: payerName } = payerCustomer;
-  const txnId = newTxnId();
-  const rrn = generateRrn();
-  const isMerchantPayment = Boolean(payeeCustomer.isMerchant);
-  const reversalDueAt = reversalDeadlineFor(clockNow(), isMerchantPayment);
-  const baseRecord = {
-    ...key,
-    txnId,
-    rrn,
-    responseCode: RESPONSE_CODES.PENDING,
-    idempotencyKey,
-    payee: payee.customer,
-    payerAccount: accountId,
-    payeeAccount: payee.links[0].account,
-    payerName,
-    payeeName,
-    payerUpi: mine.upiId,
-    payeeUpi: payee.upiId,
-    isMerchantPayment,
-    mcc: payeeCustomer.merchantCode || undefined,
-    ...(qrRef && { qrRef }),
-    reversalDueAt,
-    riskFlags: risk.flags,
-    riskScore: risk.score,
-    escalated: risk.flaggedForReview,
+  const result = await initiatePay({
+    payerId: req.user.id,
+    accountId,
+    to,
     amountPaise,
     note,
-  };
-
-  // Pre-debit check: reject immediately if receiver's account is already frozen/closed
-  if (!payeeAccount || payeeAccount.status !== 'active') {
-    return send(res, await recordFailedBeforeDebit(baseRecord, "Receiver's account is not active"));
-  }
-
-  // TX1: validate QR (and atomically claim dynamic QR) + debit payer into CLEARING pool + create Payment in DEBITED state
-  let debited;
-  try {
-    await mongoose.connection.transaction(async (session) => {
-      if (qrRef) {
-        const current = clockNow();
-        const qrDoc = await QrCode.findOne({ tr: qrRef }).session(session);
-        if (!qrDoc) throw new HttpError(400, 'Unknown QR code reference');
-        if (qrDoc.upiId.toLowerCase() !== payee.upiId.toLowerCase()) {
-          throw new HttpError(400, 'QR code payee mismatch');
-        }
-        if (qrDoc.amountPaise != null && qrDoc.amountPaise !== amountPaise) {
-          throw new HttpError(400, 'Payment amount does not match the locked QR amount');
-        }
-        if (qrDoc.status === 'REVOKED') throw new HttpError(410, 'This QR code has been revoked');
-        if (qrDoc.status === 'USED') throw new HttpError(409, 'This dynamic QR code has already been used');
-        if (qrDoc.status === 'EXPIRED' || (qrDoc.expiresAt && current > qrDoc.expiresAt)) {
-          throw new HttpError(410, 'This QR code has expired');
-        }
-        if (qrDoc.mode === 'DYNAMIC') {
-          const claimed = await QrCode.findOneAndUpdate(
-            {
-              _id: qrDoc._id,
-              mode: 'DYNAMIC',
-              status: 'ACTIVE',
-              $or: [{ expiresAt: null }, { expiresAt: { $exists: false } }, { expiresAt: { $gt: current } }],
-            },
-            { $set: { status: 'USED', usedAt: current, usedByTxnId: txnId } },
-            { session, new: true },
-          );
-          if (!claimed) throw new HttpError(409, 'This dynamic QR code has already been used or expired');
-        }
-      }
-      await assertDailyLimit(req.user.id, amountPaise, session);
-      const { journal, bankRefId, utr } = await bankService.debit({
-        fromId: accountId,
-        customerId: req.user.id,
-        amountPaise,
-        note: `UPI to ${payeeName}`,
-        txnId,
-        journalPurpose: 'PAYMENT_DEBIT',
-        counterSystemCode: 'CLEARING',
-      }, session);
-      [debited] = await Payment.create([{
-        ...baseRecord,
-        state: PAYMENT_STATES.DEBITED,
-        status: 'pending',
-        responseCode: RESPONSE_CODES.PENDING,
-        bankRefId,
-        utr,
-        debitJournalId: journal.journalId,
-      }], { session });
-      await recordPaymentEvent({
-        payment: debited._id, txnId, fromState: null, toState: PAYMENT_STATES.INITIATED, actorType: 'customer', actorId: req.user.id, session,
-      });
-      await recordPaymentEvent({
-        payment: debited._id, txnId, fromState: PAYMENT_STATES.INITIATED, toState: PAYMENT_STATES.DEBITED, actorType: 'system', meta: { journalId: journal.journalId }, session,
-      });
+    qrRef,
+    pin,
+    idempotencyKey,
+  });
+  if (result.httpStatus) {
+    return res.status(result.httpStatus).json({
+      error: result.reason,
+      responseCode: result.responseCode,
+      txnId: result.txnId,
     });
-  } catch (e) {
-    if (e.code === 11000) return send(res, await Payment.findOne(key));
-    if (!e.status) throw e;
-    return send(res, await recordFailedBeforeDebit(baseRecord, e.message));
   }
-
-  // TX2: move money from CLEARING pool to payee account -> CREDITED -> SUCCESS
-  try {
-    if (shouldFailAfterDebit()) {
-      throw Object.assign(new Error('Simulated failure after debit; awaiting verification'), { status: 503 });
-    }
-    if (shouldDelayCredit() || isBankOffline()) {
-      throw Object.assign(new Error('Beneficiary bank timed out; verification pending'), { status: 504 });
-    }
-    let completed;
-    await mongoose.connection.transaction(async (session) => {
-      const alreadyCredited = await hasJournalLeg(txnId, 'PAYMENT_CREDIT', session);
-      let creditJournalId;
-      if (!alreadyCredited) {
-        const { journal } = await bankService.credit({
-          toId: payee.links[0].account,
-          amountPaise,
-          note: `UPI from ${payerName}`,
-          txnId,
-          journalPurpose: 'PAYMENT_CREDIT',
-          counterSystemCode: 'CLEARING',
-        }, session);
-        creditJournalId = journal.journalId;
-      }
-      await transitionPayment({
-        paymentId: debited._id,
-        txnId,
-        fromState: PAYMENT_STATES.DEBITED,
-        toState: PAYMENT_STATES.CREDITED,
-        set: { ...(creditJournalId && { creditJournalId }), creditAttempts: 1 },
-        actorType: 'system',
-        meta: creditJournalId ? { journalId: creditJournalId } : { recovered: true },
-        session,
-      });
-      completed = await transitionPayment({
-        paymentId: debited._id,
-        txnId,
-        fromState: PAYMENT_STATES.CREDITED,
-        toState: PAYMENT_STATES.SUCCESS,
-        set: { responseCode: RESPONSE_CODES.SUCCESS },
-        actorType: 'system',
-        session,
-      });
-      await Notification.create([{
-        user: payee.customer,
-        actor: req.user.id,
-        type: 'payment',
-        title: isMerchantPayment ? 'Payment confirmed' : 'Money received',
-        body: `Server confirmed: Rs ${(amountPaise / 100).toFixed(2)} received from ${payerName} (${txnId}, RRN ${rrn})`,
-        payment: debited.id,
-      }], { session });
-    });
-    return send(res, completed);
-  } catch (e) {
-    // Money already left the payer: move to CREDIT_PENDING (never FAILED!)
-    const reason = e.status ? e.message : 'Beneficiary bank timed out; verification pending';
-    const pending = await transitionPayment({
-      paymentId: debited._id,
-      txnId,
-      fromState: PAYMENT_STATES.DEBITED,
-      toState: PAYMENT_STATES.CREDIT_PENDING,
-      set: { creditAttempts: 1 },
-      actorType: 'system',
-      reason,
-    }).catch(() => Payment.findById(debited._id));
-    return send(res, pending);
-  }
+  return res.json(formatPaymentReply(result));
 });
 
 // Authoritative server-side status lookup (safe to call after closing the app or losing network)
@@ -522,7 +352,10 @@ pay.post('/payments/:txnId/verify', allow('upi'), async (req, res) => {
   });
 });
 
-pay.get('/billers', allow('upi'), (req, res) => res.json(BILLERS));
+pay.get('/billers', allow('upi'), (_req, res) => {
+  res.setHeader('Cache-Control', 'private, max-age=3600');
+  res.json(BILLERS);
+});
 
 function billInput(body) {
   const type = str(body.type, 'type');
@@ -605,6 +438,9 @@ export async function loadHistory(userId) {
     return {
       id,
       txnId: p.txnId || `PS-${id.toUpperCase()}`,
+      switchRefId: p.switchRefId || null,
+      remitterBankCode: p.remitterBankCode || null,
+      beneficiaryBankCode: p.beneficiaryBankCode || null,
       rrn: p.rrn || null,
       responseCode: p.responseCode || null,
       state: p.state || (p.status === 'success' ? PAYMENT_STATES.SUCCESS : PAYMENT_STATES.FAILED),

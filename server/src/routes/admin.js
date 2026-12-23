@@ -5,6 +5,7 @@ import { Staff, Customer, Account, Ledger, DepositRequest, Payment, AuditLog } f
 import { sign, allow, str, HttpError } from '../middleware/auth.js';
 import { loginLimit } from '../middleware/rateLimit.js';
 import { isValidPaise, parseDob, isAdult } from '../utils/lib.js';
+import { invalidateCache } from '../utils/cache.js';
 import * as bankService from '../services/bankService.js';
 
 export const admin = Router();
@@ -27,32 +28,49 @@ admin.post('/logout-all', allow('employee', 'manager'), async (req, res) => {
   res.json({ ok: true });
 });
 
-admin.get('/accounts', allow('employee', 'manager'), async (req, res) => {
-  res.json(await Account.find().select('-card').sort({ createdAt: -1 }).limit(500).populate('customer', 'name mobile'));
-});
-
-admin.get('/accounts/:id/statement', allow('employee', 'manager'), async (req, res) => {
-  res.json(await Ledger.find({ account: req.params.id }).sort({ createdAt: -1 }).limit(200));
-});
-
-admin.get('/customers', allow('employee', 'manager'), async (_req, res) => {
+async function loadAdminCustomers() {
   const [customers, counts] = await Promise.all([
-    Customer.find().select('name mobile email dob createdAt isMerchant merchantCategory merchantDescription').sort({ createdAt: -1 }).limit(500),
+    Customer.find().select('name mobile email dob createdAt isMerchant merchantCategory merchantDescription').sort({ createdAt: -1 }).limit(500).lean(),
     Account.aggregate([{ $group: { _id: '$customer', count: { $sum: 1 } } }]),
   ]);
   const byId = new Map(counts.map((x) => [String(x._id), x.count]));
-  res.json(customers.map((c) => ({
-    id: c.id,
-    name: c.name,
-    mobile: c.mobile,
-    email: c.email || '',
-    dob: c.dob ? c.dob.toISOString().slice(0, 10) : '',
-    createdAt: c.createdAt,
-    isMerchant: Boolean(c.isMerchant),
-    merchantCategory: c.merchantCategory || '',
-    merchantDescription: c.merchantDescription || '',
-    accountCount: byId.get(c.id) || 0,
-  })));
+  return customers.map((c) => {
+    const id = String(c._id);
+    return {
+      id,
+      name: c.name,
+      mobile: c.mobile,
+      email: c.email || '',
+      dob: c.dob ? new Date(c.dob).toISOString().slice(0, 10) : '',
+      createdAt: c.createdAt,
+      isMerchant: Boolean(c.isMerchant),
+      merchantCategory: c.merchantCategory || '',
+      merchantDescription: c.merchantDescription || '',
+      accountCount: byId.get(id) || 0,
+    };
+  });
+}
+
+// Single round-trip bootstrap for the staff dashboard (1 auth lookup instead of 3)
+admin.get('/bootstrap', allow('employee', 'manager'), async (_req, res) => {
+  const [accounts, deposits, customers] = await Promise.all([
+    Account.find().select('-card').sort({ createdAt: -1 }).limit(500).populate('customer', 'name mobile').lean(),
+    DepositRequest.find().sort({ createdAt: -1 }).limit(200).populate('account', 'accountNumber bankCode').lean(),
+    loadAdminCustomers(),
+  ]);
+  res.json({ accounts, deposits, customers });
+});
+
+admin.get('/accounts', allow('employee', 'manager'), async (req, res) => {
+  res.json(await Account.find().select('-card').sort({ createdAt: -1 }).limit(500).populate('customer', 'name mobile').lean());
+});
+
+admin.get('/accounts/:id/statement', allow('employee', 'manager'), async (req, res) => {
+  res.json(await Ledger.find({ account: req.params.id }).sort({ createdAt: -1 }).limit(200).lean());
+});
+
+admin.get('/customers', allow('employee', 'manager'), async (_req, res) => {
+  res.json(await loadAdminCustomers());
 });
 
 admin.post('/customers/:id/update', allow('manager'), async (req, res) => {
@@ -122,15 +140,16 @@ admin.post('/customers/:id/update', allow('manager'), async (req, res) => {
     };
     await audit(req.user.id, 'customer.update', 'customer', customer.id, `Updated customer ${customer.name}`, { before, after }, session);
   });
+  invalidateCache('merchants');
   res.json({ ok: true });
 });
 
 admin.get('/audit', allow('manager'), async (_req, res) => {
-  res.json(await AuditLog.find().sort({ createdAt: -1 }).limit(200).populate('actor', 'username role'));
+  res.json(await AuditLog.find().sort({ createdAt: -1 }).limit(200).populate('actor', 'username role').lean());
 });
 
 admin.get('/staff', allow('manager'), async (_req, res) => {
-  res.json(await Staff.find().select('username role createdAt').sort({ createdAt: -1 }));
+  res.json(await Staff.find().select('username role createdAt').sort({ createdAt: -1 }).lean());
 });
 
 admin.post('/staff', allow('manager'), async (req, res) => {
@@ -191,7 +210,7 @@ admin.post('/deposits', allow('employee'), async (req, res) => {
 });
 
 admin.get('/deposits', allow('employee', 'manager'), async (req, res) => {
-  res.json(await DepositRequest.find().sort({ createdAt: -1 }).limit(200).populate('account', 'accountNumber bankCode'));
+  res.json(await DepositRequest.find().sort({ createdAt: -1 }).limit(200).populate('account', 'accountNumber bankCode').lean());
 });
 
 // Manager approves: status, balance and ledger change together or not at all

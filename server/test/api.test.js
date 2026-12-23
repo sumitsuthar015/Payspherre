@@ -113,6 +113,30 @@ test('API payment debits and credits accounts in a database transaction', { skip
   assert.equal(paid.data.status, 'success');
   assert.equal(paid.data.state, 'SUCCESS');
   assert.ok(paid.data.txnId);
+  assert.ok(paid.data.switchRefId);
+  assert.equal(paid.data.remitterBankCode, 'SAHY');
+  assert.equal(paid.data.beneficiaryBankCode, 'SAHY');
+
+  // Switch Phase 1: SwitchTransaction & redacted ServiceMessageLog hop trace recorded
+  const switchRow = await modelModule.SwitchTransaction.findOne({ txnId: paid.data.txnId }).lean();
+  assert.ok(switchRow);
+  assert.equal(switchRow.switchRefId, paid.data.switchRefId);
+  assert.equal(switchRow.state, 'SUCCESS');
+  const hops = await modelModule.ServiceMessageLog.find({ txnId: paid.data.txnId }).sort({ createdAt: 1 }).lean();
+  assert.deepEqual(hops.map((h) => h.msgType), ['ReqPay', 'ReqDebit', 'RespDebit', 'ReqCredit', 'RespCredit', 'RespPay']);
+  assert.ok(hops.every((h) => h.verified === true));
+  assert.ok(!JSON.stringify(hops).includes('123456'));
+
+  // Wrong PIN returns 400 and does NOT consume idempotencyKey so retrying with the same requestId succeeds
+  const badPinPay = await request(base, '/upi/pay', { token: senderUpi.token, body: {
+    to: receiverUpi.upiId, accountId: sender.account.id, amountPaise: 100, pin: '000000', requestId: 'api-test-pin-retry-1',
+  } });
+  assert.equal(badPinPay.status, 400);
+  const retriedPinPay = await request(base, '/upi/pay', { token: senderUpi.token, body: {
+    to: receiverUpi.upiId, accountId: sender.account.id, amountPaise: 100, pin: '123456', requestId: 'api-test-pin-retry-1',
+  } });
+  assert.equal(retriedPinPay.status, 200);
+  assert.equal(retriedPinPay.data.state, 'SUCCESS');
 
   // Idempotent replay: 3 simultaneous calls with the same requestId never debit or credit twice
   const replays = await Promise.all([1, 2, 3].map(() => request(base, '/upi/pay', { token: senderUpi.token, body: {
@@ -139,12 +163,12 @@ test('API payment debits and credits accounts in a database transaction', { skip
 
   const senderAccounts = await request(base, '/bank/accounts', { token: sender.token });
   const receiverAccounts = await request(base, '/bank/accounts', { token: receiver.token });
-  assert.equal(senderAccounts.data[0].balancePaise, 18_750);
-  assert.equal(receiverAccounts.data[0].balancePaise, 31_250);
+  assert.equal(senderAccounts.data[0].balancePaise, 18_650);
+  assert.equal(receiverAccounts.data[0].balancePaise, 31_350);
   assert.equal(await Payment.countDocuments({ requestId: 'api-test-payment-1' }), 1);
   assert.ok(await Customer.findOne({ mobile: sender.mobile }));
 
-  // Every double-entry journal balances to zero
+  // Every double-entry journal balances to zero (overall and per bank node)
   const journals = await modelModule.JournalEntry.find();
   assert.ok(journals.length >= 4);
   for (const j of journals) {
@@ -152,6 +176,11 @@ test('API payment debits and credits accounts in a database transaction', { skip
     const credit = j.lines.filter((l) => l.side === 'credit').reduce((s, l) => s + l.amountPaise, 0);
     assert.equal(debit, credit);
   }
+  const { computePerBankBalanceReport } = await import('../src/services/ledger.js');
+  const perBank = computePerBankBalanceReport(journals);
+  assert.equal(perBank.allBalanced, true);
+  assert.equal(perBank.totalMismatches, 0);
+  assert.ok(perBank.banks.SAHY?.balanced);
 
   // Phase 2: post-debit failure -> CREDIT_PENDING -> reconcile retry -> SUCCESS (no double credit)
   const sim = await import('../src/services/simulator.js');
@@ -184,13 +213,21 @@ test('API payment debits and credits accounts in a database transaction', { skip
   await rec.reconcilePendingPayments();
   const reversed = await request(base, `/upi/payments/${offlinePay.data.txnId}`, { token: senderUpi.token });
   assert.equal(reversed.data.state, 'REVERSED');
-  assert.equal(reversed.data.compensationPaidPaise, 10_000);
+  // Person deadline is T+1; advancing 2 days puts elapsed time slightly past 1 full overdue day (2 started days = Rs 200)
+  assert.equal(reversed.data.compensationPaidPaise, 20_000);
   // Running reconcile twice on the same day must not pay compensation again
   const run2 = await rec.reconcilePendingPayments();
   const stillSame = await request(base, `/upi/payments/${offlinePay.data.txnId}`, { token: senderUpi.token });
-  assert.equal(stillSame.data.compensationPaidPaise, 10_000);
+  assert.equal(stillSame.data.compensationPaidPaise, 20_000);
   assert.equal(run2.ledgerBalanced, true);
   assert.equal(run2.mismatchCount, 0);
+  assert.equal(run2.switchMismatchCount, 0);
+  // Switch Phase 2: reconciliation hops logged (ReqChkTxn, ReqReversal, ReqCompensate)
+  const recHops = await modelModule.ServiceMessageLog.find({ txnId: offlinePay.data.txnId }).lean();
+  const hopTypes = new Set(recHops.map((h) => h.msgType));
+  assert.ok(hopTypes.has('ReqChkTxn'));
+  assert.ok(hopTypes.has('ReqReversal'));
+  assert.ok(hopTypes.has('ReqCompensate'));
 
   // Phase 3: signed QR generation, server verification, spoof override, CURRENT person account, expiry, tamper, dynamic single-use
   await modelModule.Account.updateOne({ _id: receiver.account.id }, { $set: { accountType: 'CURRENT' } });
@@ -201,6 +238,7 @@ test('API payment debits and credits accounts in a database transaction', { skip
   assert.equal(issuedDyn.status, 201);
   assert.equal(issuedDyn.data.accountType, 'CURRENT');
   assert.equal(issuedDyn.data.payeeType, 'PERSON');
+  assert.equal(issuedDyn.data.bankCode, 'SAHY');
 
   // Spoofed pn & mc in QR URI must be overridden by authoritative server values
   const spoofedUrl = new URL(issuedDyn.data.uri);
@@ -215,6 +253,7 @@ test('API payment debits and credits accounts in a database transaction', { skip
   assert.equal(verifiedSpoof.data.payeeType, 'PERSON');
   assert.equal(verifiedSpoof.data.mcc, null);
   assert.equal(verifiedSpoof.data.accountType, 'CURRENT');
+  assert.equal(verifiedSpoof.data.bankCode, 'SAHY');
   assert.deepEqual(verifiedSpoof.data.spoofedFields, ['name', 'mcc']);
 
   // Tampered amount must fail verification
@@ -307,6 +346,13 @@ test('API payment debits and credits accounts in a database transaction', { skip
     } }),
   ]);
   assert.deepEqual([rf1.status, rf2.status].sort((a, b) => a - b), [201, 409]);
+  // Switch Phase 4: winning refund routed through signed Switch hops with bank codes & zero PIN leakage
+  const winningRefund = [rf1, rf2].find((r) => r.status === 201);
+  assert.equal(winningRefund.data.fromBankCode, 'SAHY');
+  assert.equal(winningRefund.data.toBankCode, 'SAHY');
+  const refundHops = await modelModule.ServiceMessageLog.find({ txnId: winningRefund.data.refundId }).sort({ createdAt: 1 }).lean();
+  assert.deepEqual(refundHops.map((h) => h.msgType), ['ReqRefund', 'ReqDebit', 'RespDebit', 'ReqCredit', 'RespCredit', 'RespRefund']);
+  assert.ok(!JSON.stringify(refundHops).includes('123456'));
 
   // Self-freeze blocks further outgoing payment
   const frozen = await request(base, `/upi/accounts/${sender.account.id}/freeze`, { token: senderUpi.token, body: { pin: '123456' } });
@@ -325,6 +371,14 @@ test('API payment debits and credits accounts in a database transaction', { skip
   assert.equal(txnDetail.status, 200);
   assert.ok(txnDetail.data.events.length >= 4);
   assert.ok(txnDetail.data.journals.length >= 2);
+  assert.ok(txnDetail.data.messages.length >= 6);
+  assert.ok(txnDetail.data.messages.every((m) => m.verified === true));
+
+  const settlementReport = await request(base, '/admin/reports/settlement', { token: mgr1Token });
+  assert.equal(settlementReport.status, 200);
+  assert.equal(settlementReport.data.perBank.allBalanced, true);
+  assert.equal(settlementReport.data.switchMismatches.length, 0);
+  assert.ok(settlementReport.data.breakers?.SAHY);
 
   const adjReq = await request(base, '/admin/adjustments', {
     token: mgr1Token,

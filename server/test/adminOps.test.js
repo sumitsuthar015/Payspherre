@@ -41,6 +41,8 @@ test('adminOps routes enforce auth and manager-only RBAC', async (t) => {
   assert.equal((await req(base, '/admin/transactions')).status, 401);
   assert.equal((await req(base, '/admin/simulator', { token: customer })).status, 403);
   assert.equal((await req(base, '/admin/reports/reconciliation', { token: customer })).status, 403);
+  assert.equal((await req(base, '/admin/reports/settlement')).status, 401);
+  assert.equal((await req(base, '/admin/reports/settlement', { token: customer })).status, 403);
 
   // Employee cannot mutate simulator, clock, reconcile, resolve disputes, or approve adjustments
   assert.equal((await req(base, '/admin/simulator', { token: employee, body: { bankOffline: true } })).status, 403);

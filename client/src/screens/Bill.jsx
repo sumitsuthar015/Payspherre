@@ -1,6 +1,7 @@
 import { ResultMark, CountUp } from '../components/Result.jsx';
 import { useEffect, useState } from 'react';
 import { api, rupees, useRun, formData, newRequestId } from '../lib/ui.jsx';
+import { cachedFetch } from '../lib/cache.js';
 import Icon from '../components/Icon.jsx';
 import PinPad from '../components/PinPad.jsx';
 
@@ -17,7 +18,7 @@ export default function Bill({ token, type, preset, accounts, logout, close }) {
   const [error, run] = useRun(logout);
   useEffect(() => {
     run(async () => {
-      const found = (await api('/upi/billers', { token }))[type];
+      const found = (await cachedFetch('upi-billers', 3_600_000, () => api('/upi/billers', { token })))[type];
       setBiller(found);
       if (!preset) return;
       const { amountPaise, ...chosen } = preset;

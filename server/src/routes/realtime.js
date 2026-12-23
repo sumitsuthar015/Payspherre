@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { Notification } from '../models/index.js';
 import { allow } from '../middleware/auth.js';
+import { CHANNELS, isPubSubActive, onBusMessage, publishBus } from '../config/pubsub.js';
 
 const streams = new Map();
 const MAX_RETRY_MS = 30_000;
@@ -8,6 +9,18 @@ export const MAX_SSE_PER_USER = 5;
 let watcher = null;
 let reconnectTimer = null;
 let retryMs = 0;
+
+function deliverLocal(userId, event) {
+  const clients = streams.get(String(userId));
+  if (!clients) return;
+  const payload = `event: update\ndata: ${JSON.stringify(event)}\n\n`;
+  for (const client of [...clients]) writeOrDrop(String(userId), clients, client, payload);
+}
+
+// Subscribe once so notifications fan out across horizontally scaled Node instances
+onBusMessage(CHANNELS.REALTIME, (msg) => {
+  if (msg?.userId && msg?.event) deliverLocal(msg.userId, msg.event);
+});
 
 function writeOrDrop(userId, clients, client, payload) {
   try {
@@ -50,11 +63,14 @@ export function startRealtime({
     retryMs = baseDelayMs;
     if (!fullDocument) return;
     const userId = String(fullDocument.user);
-    const clients = streams.get(userId);
-    if (!clients) return;
-    const data = JSON.stringify({ type: fullDocument.type, id: String(fullDocument._id), title: fullDocument.title, body: fullDocument.body });
-    const payload = `event: update\ndata: ${data}\n\n`;
-    for (const client of [...clients]) writeOrDrop(userId, clients, client, payload);
+    const event = { type: fullDocument.type, id: String(fullDocument._id), title: fullDocument.title, body: fullDocument.body };
+    if (isPubSubActive()) {
+      publishBus(CHANNELS.REALTIME, { userId, event }).then((sent) => {
+        if (!sent) deliverLocal(userId, event);
+      });
+    } else {
+      deliverLocal(userId, event);
+    }
   });
   stream.on('error', handleDisconnect);
   stream.on('close', () => handleDisconnect());

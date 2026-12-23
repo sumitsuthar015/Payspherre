@@ -10,8 +10,18 @@ export default function ScheduledPayments({ token, logout, close }) {
   useEffect(() => { run(load); }, [load]);
 
   const cancel = (item) => run(async () => {
-    await api(`/upi/scheduled-payments/${item.id}/cancel`, { token, body: {} });
-    setMessage('Scheduled payment cancelled'); await load();
+    const prev = items;
+    // Optimistic UI: show cancelled immediately and roll back if the server rejects
+    setItems((curr) => curr.map((r) => (r.id === item.id ? { ...r, status: 'cancelled' } : r)));
+    setMessage('Scheduled payment cancelled');
+    try {
+      await api(`/upi/scheduled-payments/${item.id}/cancel`, { token, body: {} });
+      await load();
+    } catch (err) {
+      setItems(prev);
+      setMessage('');
+      throw err;
+    }
   });
 
   return <Sheet title="Scheduled payments" close={close}>

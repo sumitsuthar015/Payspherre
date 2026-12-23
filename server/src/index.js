@@ -1,6 +1,7 @@
 import mongoose from 'mongoose';
 import { createApp } from './app.js';
 import { redis } from './config/redis.js';
+import { startPubSub } from './config/pubsub.js';
 import { runDueMandates } from './services/autopay.js';
 import { reconcilePendingPayments } from './services/reconciler.js';
 import { startRealtime } from './routes/realtime.js';
@@ -19,6 +20,7 @@ if (process.env.NODE_ENV === 'production' && !process.env.APP_PIN_PEPPER) {
 
 await mongoose.connect(process.env.MONGO_URI, { dbName: 'paysphere' });
 await redis.connect();
+await startPubSub();
 startRealtime();
 const app = createApp();
 const runAutoPay = () => runDueMandates().catch((error) => console.error('AutoPay scheduler failed:', error));

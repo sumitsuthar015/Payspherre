@@ -21,7 +21,7 @@ function Login({ onLogin }) {
     run(async () => onLogin(await api('/admin/login', { body })));
   };
   return (
-    <div className="staff-login-wrap">
+    <main className="staff-login-wrap">
       <div className="staff-login-card">
         <div className="bar"><Logo /><span className="role-pill">Staff</span></div>
         <form className="card" onSubmit={submit}>
@@ -33,7 +33,7 @@ function Login({ onLogin }) {
           <button className="full-btn">Log in</button>
         </form>
       </div>
-    </div>
+    </main>
   );
 }
 
@@ -56,10 +56,8 @@ function Dashboard({ id: staffId, token, role, logout }) {
   useEffect(() => subscribeInstallState(setInstallState), []);
 
   const load = useCallback(async () => {
-    const [allAccounts, allDeposits, allCustomers] = await Promise.all([
-      api('/admin/accounts', { token }), api('/admin/deposits', { token }), api('/admin/customers', { token }),
-    ]);
-    setAccounts(allAccounts); setDeposits(allDeposits); setCustomers(allCustomers);
+    const data = await api('/admin/bootstrap', { token });
+    setAccounts(data.accounts); setDeposits(data.deposits); setCustomers(data.customers);
   }, [token]);
   useEffect(() => { run(load); }, [load]);
 

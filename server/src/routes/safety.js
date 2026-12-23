@@ -9,6 +9,7 @@ import { isValidIdempotencyKey, newTxnId } from '../utils/paymentStates.js';
 import { now as clockNow } from '../utils/clock.js';
 import { checkPin } from './pay.js';
 import * as bankService from '../services/bankService.js';
+import { initiateReturnOrRefund } from '../services/psp/payerPsp.js';
 
 export const safety = Router();
 
@@ -210,52 +211,77 @@ safety.post('/disputes/:ticketId/consent', allow('upi'), async (req, res) => {
   }
 
   const accountId = str(req.body.accountId, 'accountId');
-  await checkPin(req.user.id, accountId, req.body.pin);
-
   const payment = await Payment.findById(doc.payment);
   if (!payment?.payerAccount) throw new HttpError(409, 'Original payer account unavailable');
   const returnTxnId = newTxnId();
-  let updatedDispute;
 
-  await mongoose.connection.transaction(async (session) => {
-    const locked = await Dispute.findOneAndUpdate(
-      { _id: doc._id, status: 'AWAITING_CONSENT' },
-      { $set: { recipientConsent: 'APPROVED', status: 'RETURNED', returnTxnId, resolvedAt: clockNow(), resolutionNote: 'Returned with recipient consent' } },
-      { session, new: true },
-    );
-    if (!locked) throw new HttpError(409, 'Already answered');
+  // Atomically claim the dispute + reserve remaining refundable headroom before routing across banks
+  const claimed = await Dispute.findOneAndUpdate(
+    { _id: doc._id, status: 'AWAITING_CONSENT' },
+    { $set: { status: 'UNDER_REVIEW' } },
+    { new: true },
+  );
+  if (!claimed) throw new HttpError(409, 'Already answered');
 
-    const capped = await Payment.findOneAndUpdate(
-      {
-        _id: payment._id,
-        status: 'success',
-        $expr: { $lte: [{ $add: [{ $ifNull: ['$refundedPaise', 0] }, doc.amountPaise] }, '$amountPaise'] },
-      },
-      { $inc: { refundedPaise: doc.amountPaise } },
-      { session, new: true },
-    );
-    if (!capped) throw new HttpError(409, 'Return exceeds remaining payment balance');
+  const reserved = await Payment.findOneAndUpdate(
+    {
+      _id: payment._id,
+      status: 'success',
+      $expr: { $lte: [{ $add: [{ $ifNull: ['$refundedPaise', 0] }, doc.amountPaise] }, '$amountPaise'] },
+    },
+    { $inc: { refundedPaise: doc.amountPaise } },
+    { new: true },
+  );
+  if (!reserved) {
+    await Dispute.updateOne({ _id: doc._id, status: 'UNDER_REVIEW' }, { $set: { status: 'AWAITING_CONSENT' } });
+    throw new HttpError(409, 'Return exceeds remaining payment balance');
+  }
 
-    await bankService.transfer({
-      fromId: accountId,
-      toId: payment.payerAccount,
-      customerId: req.user.id,
+  let switchResult;
+  try {
+    switchResult = await initiateReturnOrRefund({
+      kind: 'DISPUTE_RETURN',
+      txnId: returnTxnId,
+      fromCustomerId: req.user.id,
+      fromAccountId: accountId,
+      toAccountId: payment.payerAccount,
       amountPaise: doc.amountPaise,
+      pin: req.body.pin,
       fromNote: `Return for ${doc.txnId} (${doc.ticketId})`,
       toNote: `Wrong-recipient return (${doc.ticketId})`,
-      txnId: returnTxnId,
-      journalPurpose: 'REFUND',
-    }, session);
+      idempotencyKey: `return:${doc.ticketId}`,
+    });
+  } catch (err) {
+    await Promise.all([
+      Payment.updateOne({ _id: payment._id }, { $inc: { refundedPaise: -doc.amountPaise } }),
+      Dispute.updateOne({ _id: doc._id, status: 'UNDER_REVIEW' }, { $set: { status: 'AWAITING_CONSENT' } }),
+    ]);
+    throw err;
+  }
 
-    await Notification.create([{
-      user: doc.raisedBy,
-      actor: req.user.id,
-      type: 'dispute',
-      title: 'Money returned',
-      body: `${formatRupees(doc.amountPaise)} was returned with recipient consent (${returnTxnId}).`,
-      payment: payment._id,
-    }], { session });
-    updatedDispute = locked;
+  if (!switchResult.ok) {
+    // Only roll back reservation when debit never happened or was automatically reversed
+    if (switchResult.responseCode !== '91') {
+      await Promise.all([
+        Payment.updateOne({ _id: payment._id }, { $inc: { refundedPaise: -doc.amountPaise } }),
+        Dispute.updateOne({ _id: doc._id, status: 'UNDER_REVIEW' }, { $set: { status: 'AWAITING_CONSENT' } }),
+      ]);
+    }
+    throw new HttpError(switchResult.httpStatus || 409, switchResult.reason || 'Return failed');
+  }
+
+  const updatedDispute = await Dispute.findOneAndUpdate(
+    { _id: doc._id, status: 'UNDER_REVIEW' },
+    { $set: { recipientConsent: 'APPROVED', status: 'RETURNED', returnTxnId, resolvedAt: clockNow(), resolutionNote: 'Returned with recipient consent' } },
+    { new: true },
+  );
+  await Notification.create({
+    user: doc.raisedBy,
+    actor: req.user.id,
+    type: 'dispute',
+    title: 'Money returned',
+    body: `${formatRupees(doc.amountPaise)} was returned with recipient consent (${returnTxnId}, ${switchResult.fromBankCode} → ${switchResult.toBankCode}).`,
+    payment: payment._id,
   });
 
   res.json({
@@ -263,6 +289,8 @@ safety.post('/disputes/:ticketId/consent', allow('upi'), async (req, res) => {
     status: updatedDispute.status,
     recipientConsent: updatedDispute.recipientConsent,
     returnTxnId,
+    fromBankCode: switchResult.fromBankCode,
+    toBankCode: switchResult.toBankCode,
   });
 });
 
@@ -321,64 +349,75 @@ safety.post('/payments/:txnId/refund', allow('upi'), async (req, res) => {
   }
   if (!payment.payerAccount) throw new HttpError(409, 'Customer account unavailable for refund');
 
-  const profile = await UpiProfile.findOne({ customer: req.user.id });
+  const profile = await UpiProfile.findOne({ customer: req.user.id }).select('links.account').lean();
   const merchantAccountId = str(req.body.accountId || String(payment.payeeAccount || profile?.links[0]?.account || ''), 'accountId');
-  await checkPin(req.user.id, merchantAccountId, req.body.pin);
-
   const refundId = makeRefundId();
   const canonicalTxnId = payment.txnId || `PS-${payment.id.toUpperCase()}`;
-  let created;
-  let remainingAfter = 0;
 
+  // Atomically reserve remaining refundable headroom so parallel requests can never exceed original amount
+  const reserved = await Payment.findOneAndUpdate(
+    {
+      _id: payment._id,
+      status: 'success',
+      $expr: { $lte: [{ $add: [{ $ifNull: ['$refundedPaise', 0] }, amountPaise] }, '$amountPaise'] },
+    },
+    { $inc: { refundedPaise: amountPaise } },
+    { new: true },
+  );
+  if (!reserved) throw new HttpError(409, 'Refund exceeds remaining refundable amount');
+  const remainingAfter = reserved.amountPaise - (reserved.refundedPaise || 0);
+
+  let switchResult;
   try {
-    await mongoose.connection.transaction(async (session) => {
-      const updated = await Payment.findOneAndUpdate(
-        {
-          _id: payment._id,
-          status: 'success',
-          $expr: { $lte: [{ $add: [{ $ifNull: ['$refundedPaise', 0] }, amountPaise] }, '$amountPaise'] },
-        },
-        { $inc: { refundedPaise: amountPaise } },
-        { session, new: true },
-      );
-      if (!updated) throw new HttpError(409, 'Refund exceeds remaining refundable amount');
-      remainingAfter = updated.amountPaise - (updated.refundedPaise || 0);
+    switchResult = await initiateReturnOrRefund({
+      kind: 'REFUND',
+      txnId: refundId,
+      fromCustomerId: req.user.id,
+      fromAccountId: merchantAccountId,
+      toAccountId: payment.payerAccount,
+      amountPaise,
+      pin: req.body.pin,
+      fromNote: `Refund ${refundId} for ${canonicalTxnId}`,
+      toNote: `Refund from ${merchantCustomer.name} (${refundId})`,
+      idempotencyKey,
+    });
+  } catch (err) {
+    await Payment.updateOne({ _id: payment._id }, { $inc: { refundedPaise: -amountPaise } });
+    throw err;
+  }
 
-      const { journal } = await bankService.transfer({
-        fromId: merchantAccountId,
-        toId: payment.payerAccount,
-        customerId: req.user.id,
-        amountPaise,
-        fromNote: `Refund ${refundId} for ${canonicalTxnId}`,
-        toNote: `Refund from ${merchantCustomer.name} (${refundId})`,
-        txnId: refundId,
-        journalPurpose: 'REFUND',
-      }, session);
+  if (!switchResult.ok) {
+    if (switchResult.responseCode !== '91') {
+      await Payment.updateOne({ _id: payment._id }, { $inc: { refundedPaise: -amountPaise } });
+    }
+    throw new HttpError(switchResult.httpStatus || 409, switchResult.reason || 'Refund failed');
+  }
 
-      [created] = await Refund.create([{
-        refundId,
-        payment: payment._id,
-        txnId: canonicalTxnId,
-        merchant: req.user.id,
-        customer: payment.payer,
-        amountPaise,
-        reason,
-        idempotencyKey,
-        journalId: journal.journalId,
-        status: 'SUCCESS',
-      }], { session });
-
-      await Notification.create([{
-        user: payment.payer,
-        actor: req.user.id,
-        type: 'refund',
-        title: 'Refund received',
-        body: `Server confirmed: ${formatRupees(amountPaise)} refunded by ${merchantCustomer.name} (${refundId}).`,
-        payment: payment._id,
-      }], { session });
+  let created;
+  try {
+    [created] = await Refund.create([{
+      refundId,
+      payment: payment._id,
+      txnId: canonicalTxnId,
+      merchant: req.user.id,
+      customer: payment.payer,
+      amountPaise,
+      reason,
+      idempotencyKey,
+      journalId: switchResult.debitJournalId,
+      status: 'SUCCESS',
+    }]);
+    await Notification.create({
+      user: payment.payer,
+      actor: req.user.id,
+      type: 'refund',
+      title: 'Refund received',
+      body: `Server confirmed: ${formatRupees(amountPaise)} refunded by ${merchantCustomer.name} (${refundId}, ${switchResult.fromBankCode} → ${switchResult.toBankCode}).`,
+      payment: payment._id,
     });
   } catch (e) {
     if (e.code === 11000) {
+      await Payment.updateOne({ _id: payment._id }, { $inc: { refundedPaise: -amountPaise } });
       const replay = await Refund.findOne({ merchant: req.user.id, idempotencyKey });
       if (replay) {
         return res.json({
@@ -399,6 +438,8 @@ safety.post('/payments/:txnId/refund', allow('upi'), async (req, res) => {
     txnId: created.txnId,
     amountPaise: created.amountPaise,
     remainingRefundablePaise: remainingAfter,
+    fromBankCode: switchResult.fromBankCode,
+    toBankCode: switchResult.toBankCode,
     reason: created.reason,
     status: created.status,
   });

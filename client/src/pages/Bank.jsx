@@ -24,7 +24,7 @@ function Auth({ onToken }) {
     run(async () => onToken((await api(`/bank/${isNew ? 'register' : 'login'}`, { body })).token));
   };
   return (
-    <div className="bank-auth-shell">
+    <main className="bank-auth-shell">
       <div className="bank-auth-grid">
         <aside className="bank-auth-brand">
           <Logo />
@@ -81,7 +81,7 @@ function Auth({ onToken }) {
           </div>
         </section>
       </div>
-    </div>
+    </main>
   );
 }
 
@@ -137,13 +137,8 @@ function Accounts({ token, onToken, logout }) {
   const [secError, runSec] = useRun();
 
   const load = useCallback(async () => {
-    const [profile, bankList, accountList, fdList] = await Promise.all([
-      api('/bank/me', { token }),
-      api('/bank/banks'),
-      api('/bank/accounts', { token }),
-      api('/bank/fds', { token }),
-    ]);
-    setMe(profile); setBanks(bankList); setAccounts(accountList); setFds(fdList);
+    const data = await api('/bank/bootstrap', { token });
+    setMe(data.me); setBanks(data.banks); setAccounts(data.accounts); setFds(data.fds);
   }, [token]);
   useEffect(() => { run(load); }, [load]);
 

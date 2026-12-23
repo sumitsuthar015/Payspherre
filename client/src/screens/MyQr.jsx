@@ -125,7 +125,7 @@ export default function MyQr({ token, logout, upiId, name, merchantUpiId = null,
       {amountInvalid && <small className="error">Enter an amount from ₹1 to ₹1,00,000</small>}
       {error && <small className="error">{error}</small>}
 
-      {src ? <img className="qr" src={src} alt={`QR code for ${displayUpi}`} /> : !error && <p className="muted">Generating signed QR…</p>}
+      {src ? <img className="qr" src={src} width="240" height="240" loading="lazy" decoding="async" alt={`QR code for ${displayUpi}`} /> : !error && <p className="muted">Generating signed QR…</p>}
 
       <p className="muted">
         <b>{displayName}</b> · <span className="mono">{displayUpi}</span>

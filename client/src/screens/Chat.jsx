@@ -22,10 +22,20 @@ export default function Chat({ token, person, logout, onPay, close }) {
     e.preventDefault();
     const message = text.trim();
     if (!message) return;
+    // Optimistic UI: show bubble immediately and roll back (restoring draft) if the request fails
+    const tempId = `tmp-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    const optimistic = { id: tempId, at: new Date().toISOString(), mine: true, text: message, pending: true };
+    setItems((prev) => [...prev, optimistic]);
+    setText('');
     run(async () => {
-      await api(path, { token, body: { text: message } });
-      setText('');
-      await load();
+      try {
+        await api(path, { token, body: { text: message } });
+        await load();
+      } catch (err) {
+        setItems((prev) => prev.filter((item) => item.id !== tempId));
+        setText(message);
+        throw err;
+      }
     });
   };
 
@@ -39,9 +49,9 @@ export default function Chat({ token, person, logout, onPay, close }) {
       <div className="messages">
         {items.length === 0 && <p className="muted center">Say hello 👋</p>}
         {items.map((m) => (
-          <div key={m.id} className={m.mine ? 'bubble-msg mine' : 'bubble-msg'}>
+          <div key={m.id} className={m.mine ? `bubble-msg mine${m.pending ? ' pending' : ''}` : 'bubble-msg'}>
             {m.text ?? <><small>{m.mine ? 'You paid' : 'Paid you'}</small><b>{rupees(m.amountPaise)}</b></>}
-            <time>{new Date(m.at).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}</time>
+            <time>{m.pending ? 'Sending…' : new Date(m.at).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}</time>
           </div>
         ))}
         <span ref={bottom} />

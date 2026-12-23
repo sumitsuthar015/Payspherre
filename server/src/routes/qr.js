@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { QrCode, UpiProfile, BlockedPayee } from '../models/index.js';
+import { QrCode, BlockedPayee } from '../models/index.js';
 import { isFirstTimePayeeFor } from '../services/risk.js';
 import { allow, str, HttpError } from '../middleware/auth.js';
 import { attempt } from '../middleware/rateLimit.js';
@@ -14,7 +14,7 @@ import {
   signQrPayload,
   verifyQrSignature,
 } from '../utils/qr.js';
-import * as bankService from '../services/bankService.js';
+import { resolvePayeeByCustomerId, resolveVpa } from '../services/switch/npciSwitch.js';
 
 export const qr = Router();
 
@@ -29,6 +29,8 @@ function formatPayeeInfo(customer, profile, account) {
     mcc: customer.merchantCode || null,
     verifiedMerchant: Boolean(customer.isMerchant && customer.merchantVerified),
     accountType: account?.accountType || 'SAVINGS',
+    bankCode: account?.bankCode || null,
+    bankName: account?.bankName || null,
   };
 }
 
@@ -97,10 +99,8 @@ qr.post('/qr', allow('upi'), async (req, res) => {
     expiresInMinutes = mins;
   }
 
-  const profile = await UpiProfile.findOne({ customer: req.user.id });
-  if (!profile?.links.length) throw new HttpError(400, 'Link a bank account before generating a QR code');
-  const customer = await bankService.getCustomer(req.user.id);
-  const account = await bankService.getAccountSummaryById(profile.links[0].account);
+  // Resolve payee metadata exclusively through Demo NPCI Switch (never reads Account balance/PIN)
+  const { profile, customer, account } = await resolvePayeeByCustomerId(req.user.id);
   if (!account || account.status !== 'active') throw new HttpError(409, 'Primary bank account is not active');
 
   res.status(201).json(await issueQrForProfile({ customer, profile, account, mode, amountPaise, expiresInMinutes }));
@@ -110,11 +110,15 @@ qr.post('/qr', allow('upi'), async (req, res) => {
 qr.post('/qr/merchant', allow('upi'), async (req, res) => {
   await attempt(`qr-merchant:${req.user.id}`, 60);
   const upiId = str(req.body.upiId, 'upiId').toLowerCase();
-  const profile = await UpiProfile.findOne({ upiId });
-  if (!profile?.links.length) throw new HttpError(404, 'Merchant QR not found');
-  const customer = await bankService.getCustomer(profile.customer);
+  let resolved;
+  try {
+    resolved = await resolveVpa(upiId);
+  } catch (err) {
+    if (err.status === 404) throw new HttpError(404, 'Merchant QR not found');
+    throw err;
+  }
+  const { profile, customer, account } = resolved;
   if (!customer?.isMerchant) throw new HttpError(404, 'Merchant QR not found');
-  const account = await bankService.getAccountSummaryById(profile.links[0].account);
   if (!account || account.status !== 'active') throw new HttpError(409, 'Merchant account is not active');
 
   const existing = await QrCode.findOne({
@@ -169,14 +173,20 @@ qr.post('/qr/verify', allow('upi'), async (req, res) => {
   }
 
   const { pa, tr, sign, amountPaise: parsedAmountPaise } = parsed.data;
-  const profile = await UpiProfile.findOne({ upiId: pa });
-  if (!profile?.links.length) throw new HttpError(404, 'No PaySphere user found for this QR code');
-  if (String(profile.customer) === req.user.id) {
-    return res.status(400).json({ error: 'You cannot pay yourself', code: 'SELF_TRANSFER' });
+  // Resolve authoritative payee & bank metadata via Demo NPCI Switch (ignores QR pn & mc)
+  let resolved;
+  try {
+    resolved = await resolveVpa(pa, req.user.id);
+  } catch (err) {
+    if (err.status === 400) {
+      return res.status(400).json({ error: 'You cannot pay yourself', code: 'SELF_TRANSFER' });
+    }
+    if (err.status === 404) {
+      throw new HttpError(404, 'No PaySphere user found for this QR code');
+    }
+    throw err;
   }
-  const customer = await bankService.getCustomer(profile.customer);
-  if (!customer) throw new HttpError(404, 'No PaySphere user found for this QR code');
-  const account = await bankService.getAccountSummaryById(profile.links[0].account);
+  const { profile, customer, account } = resolved;
   if (!account || account.status !== 'active') {
     return res.status(409).json({ error: "Receiver's account is not active", code: 'ACCOUNT_INACTIVE' });
   }

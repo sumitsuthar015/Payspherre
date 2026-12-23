@@ -19,7 +19,12 @@ import {
   shouldFailAfterDebit,
   shouldFailReversal,
 } from '../src/services/simulator.js';
-import { MAX_CREDIT_ATTEMPTS, MAX_REVERSAL_ATTEMPTS, nextRecoveryAction } from '../src/services/reconciler.js';
+import {
+  MAX_CREDIT_ATTEMPTS,
+  MAX_REVERSAL_ATTEMPTS,
+  findSwitchLedgerMismatches,
+  nextRecoveryAction,
+} from '../src/services/reconciler.js';
 import { PAYMENT_STATES } from '../src/utils/paymentStates.js';
 
 test('test clock advances days cleanly and resets', () => {
@@ -112,4 +117,80 @@ test('simulator toggles flags cleanly and obeys ENABLE_SIMULATOR=false kill swit
     else process.env.ENABLE_SIMULATOR = prev;
     resetSimulator();
   }
+});
+
+test('per-bank simulator flags isolate offlineBanks and slowBanks without affecting other banks', () => {
+  const prev = process.env.ENABLE_SIMULATOR;
+  try {
+    delete process.env.ENABLE_SIMULATOR;
+    resetSimulator();
+    const updated = setSimulatorState({ offlineBanks: ['konk', 'KONK', 'FAKE'], slowBanks: ['nila', 'BAD'] });
+    assert.deepEqual(updated.offlineBanks, ['KONK']);
+    assert.deepEqual(updated.slowBanks, ['NILA']);
+
+    assert.equal(isBankOffline('KONK'), true);
+    assert.equal(isBankOffline('SAHY'), false);
+    assert.equal(isBankOffline('NILA'), false);
+
+    assert.equal(shouldDelayCredit('NILA'), true);
+    assert.equal(shouldDelayCredit('SAHY'), false);
+
+    // Global bankOffline still overrides individual bank lists
+    setSimulatorState({ bankOffline: true });
+    assert.equal(isBankOffline('SAHY'), true);
+
+    const cleared = resetSimulator();
+    assert.deepEqual(cleared.offlineBanks, []);
+    assert.deepEqual(cleared.slowBanks, []);
+    assert.equal(isBankOffline('KONK'), false);
+  } finally {
+    if (prev === undefined) delete process.env.ENABLE_SIMULATOR;
+    else process.env.ENABLE_SIMULATOR = prev;
+    resetSimulator();
+  }
+});
+
+test('findSwitchLedgerMismatches detects drift, missing legs, and double settlement hazards', () => {
+  const cleanSwitch = [
+    { switchRefId: 'SW1', txnId: 'T1', state: PAYMENT_STATES.SUCCESS },
+    { switchRefId: 'SW2', txnId: 'T2', state: PAYMENT_STATES.REVERSED },
+  ];
+  const cleanPayments = new Map([
+    ['T1', { txnId: 'T1', state: PAYMENT_STATES.SUCCESS }],
+    ['T2', { txnId: 'T2', state: PAYMENT_STATES.REVERSED }],
+  ]);
+  const cleanJournals = new Map([
+    ['T1', [{ purpose: 'PAYMENT_DEBIT' }, { purpose: 'PAYMENT_CREDIT' }]],
+    ['T2', [{ purpose: 'PAYMENT_DEBIT' }, { purpose: 'PAYMENT_REVERSAL' }]],
+  ]);
+  assert.deepEqual(findSwitchLedgerMismatches(cleanSwitch, cleanPayments, cleanJournals), []);
+
+  const badSwitch = [
+    { switchRefId: 'SW1', txnId: 'MISSING', state: PAYMENT_STATES.SUCCESS },
+    { switchRefId: 'SW2', txnId: 'DRIFT', state: PAYMENT_STATES.SUCCESS },
+    { switchRefId: 'SW3', txnId: 'NOCREDIT', state: PAYMENT_STATES.SUCCESS },
+    { switchRefId: 'SW4', txnId: 'NOREV', state: PAYMENT_STATES.REVERSED },
+    { switchRefId: 'SW5', txnId: 'DOUBLE', state: PAYMENT_STATES.REVERSED },
+  ];
+  const badPayments = new Map([
+    ['DRIFT', { txnId: 'DRIFT', state: PAYMENT_STATES.CREDIT_PENDING }],
+    ['NOCREDIT', { txnId: 'NOCREDIT', state: PAYMENT_STATES.SUCCESS }],
+    ['NOREV', { txnId: 'NOREV', state: PAYMENT_STATES.REVERSED }],
+    ['DOUBLE', { txnId: 'DOUBLE', state: PAYMENT_STATES.REVERSED }],
+  ]);
+  const badJournals = new Map([
+    ['DRIFT', [{ purpose: 'PAYMENT_DEBIT' }, { purpose: 'PAYMENT_CREDIT' }]],
+    ['NOCREDIT', [{ purpose: 'PAYMENT_DEBIT' }]],
+    ['NOREV', [{ purpose: 'PAYMENT_DEBIT' }]],
+    ['DOUBLE', [{ purpose: 'PAYMENT_DEBIT' }, { purpose: 'PAYMENT_CREDIT' }, { purpose: 'PAYMENT_REVERSAL' }]],
+  ]);
+  const found = findSwitchLedgerMismatches(badSwitch, badPayments, badJournals);
+  const types = found.map((m) => `${m.txnId}:${m.type}`).sort();
+  assert.deepEqual(types, [
+    'DOUBLE:DOUBLE_SETTLEMENT',
+    'DRIFT:STATE_DRIFT',
+    'MISSING:MISSING_PAYMENT',
+    'NOCREDIT:SUCCESS_WITHOUT_CREDIT',
+    'NOREV:REVERSED_WITHOUT_ENTRY',
+  ]);
 });

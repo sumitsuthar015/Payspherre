@@ -17,7 +17,8 @@ export const allow = (...roles) => async (req, res, next) => {
   if (req.user.role === 'upi-lock') return next();
   try {
     const Model = ['employee', 'manager'].includes(req.user.role) ? Staff : Customer;
-    const record = await Model.findById(req.user.id).select('tokenVersion').lean();
+    const query = Model.findById(req.user.id).select('tokenVersion');
+    const record = await (typeof query.lean === 'function' ? query.lean() : query);
     if (!record || (record.tokenVersion ?? 0) !== (req.user.tv ?? 0)) {
       return res.status(401).json({ error: 'Session expired. Please log in again' });
     }

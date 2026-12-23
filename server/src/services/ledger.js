@@ -40,18 +40,27 @@ export function validateBalancedLines(lines) {
   return { debits, credits };
 }
 
-export async function postJournal({ txnId, purpose, note = '', lines, session }) {
+export async function postJournal({ txnId, bankCode, purpose, note = '', lines, session }) {
   validateBalancedLines(lines);
   const journalId = newJournalId();
   const [entry] = await JournalEntry.create(
-    [{ journalId, txnId, purpose, note: String(note).slice(0, 200), lines }],
+    [{
+      journalId,
+      txnId,
+      ...(bankCode && { bankCode }),
+      purpose,
+      note: String(note).slice(0, 200),
+      lines,
+    }],
     session ? { session } : undefined,
   );
   return entry;
 }
 
-export async function hasJournalLeg(txnId, purpose, session) {
-  const query = JournalEntry.exists({ txnId, purpose });
+export async function hasJournalLeg(txnId, purpose, session, bankCode) {
+  const filter = { txnId, purpose };
+  if (bankCode) filter.bankCode = bankCode;
+  const query = JournalEntry.exists(filter);
   if (session) query.session(session);
   return Boolean(await query);
 }
@@ -158,6 +167,26 @@ export function computeLedgerBalanceReport(entries = []) {
     balanced: totalDebitPaise === totalCreditPaise && mismatches.length === 0,
     mismatches,
   };
+}
+
+// Per-bank ledger balance report: verifies debits === credits independently for each bank node
+export function computePerBankBalanceReport(entries = []) {
+  const grouped = new Map();
+  for (const entry of entries) {
+    const key = entry.bankCode || 'LEGACY';
+    if (!grouped.has(key)) grouped.set(key, []);
+    grouped.get(key).push(entry);
+  }
+  const banks = {};
+  let allBalanced = true;
+  let totalMismatches = 0;
+  for (const [bankCode, bankEntries] of grouped.entries()) {
+    const report = computeLedgerBalanceReport(bankEntries);
+    banks[bankCode] = report;
+    if (!report.balanced) allBalanced = false;
+    totalMismatches += report.mismatches.length;
+  }
+  return { banks, allBalanced, totalMismatches };
 }
 
 export { PAYMENT_STATES };

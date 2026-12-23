@@ -38,6 +38,7 @@ const PATHS = {
   activity: 'M3 12h4l3-7 4 14 3-7h4',
   eye: 'M2 12s4-6 10-6 10 6 10 6-4 6-10 6S2 12 2 12zM15 12a3 3 0 11-6 0 3 3 0 016 0z',
   sliders: 'M4 6h9M17 6h3M4 12h3M11 12h9M4 18h9M17 18h3M13 4v4M7 10v4M13 16v4',
+  close: 'M6 6l12 12M18 6L6 18',
 };
 
 export default function Icon({ name }) {

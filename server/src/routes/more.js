@@ -174,14 +174,24 @@ more.post('/requests/split', allow('upi'), async (req, res) => {
   const shares = req.body.shares;
   if (!Array.isArray(shares) || shares.length < 1 || shares.length > 10) throw new HttpError(400, 'Choose 1 to 10 people');
   const seen = new Set();
-  const entries = [];
+  const requested = [];
   for (const share of shares) {
     const upiId = str(share?.upiId, 'person').toLowerCase();
     if (seen.has(upiId)) throw new HttpError(400, 'A person can only be added once');
     seen.add(upiId);
     if (!isValidPaise(share.amountPaise)) throw new HttpError(400, 'Invalid split amount');
-    entries.push({ to: await findPeer(upiId, req.user.id), amountPaise: share.amountPaise });
+    requested.push({ upiId, amountPaise: share.amountPaise });
   }
+  // Batch peer lookup into a single query instead of one findOne per participant (fixes N+1)
+  const peerProfiles = await UpiProfile.find({ upiId: { $in: requested.map((r) => r.upiId) } })
+    .select('customer upiId')
+    .lean();
+  const peerByUpi = new Map(peerProfiles.map((p) => [p.upiId.toLowerCase(), String(p.customer)]));
+  const entries = requested.map(({ upiId, amountPaise }) => {
+    const peerId = peerByUpi.get(upiId);
+    if (!peerId || peerId === req.user.id) throw new HttpError(404, 'Person not found');
+    return { to: peerId, amountPaise };
+  });
   const note = typeof req.body.note === 'string' ? req.body.note.trim().slice(0, 80) : '';
   const splitGroup = `split-${new mongoose.Types.ObjectId()}`;
   const { name } = await bankService.getCustomer(req.user.id);
@@ -227,8 +237,11 @@ more.post('/requests/:id/respond', allow('upi'), async (req, res) => {
   if (!['accept', 'decline'].includes(action)) throw new HttpError(400, 'Choose accept or decline');
   const request = await MoneyRequest.findOne({ _id: req.params.id, to: req.user.id, status: 'pending' });
   if (!request) throw new HttpError(404, 'This request is no longer pending');
-  const { name: actorName } = await bankService.getCustomer(req.user.id);
-  const { name: requesterName } = await bankService.getCustomer(request.from);
+  const pairIds = [req.user.id, request.from];
+  const customers = await Customer.find({ _id: { $in: pairIds } }).select('name').lean();
+  const nameById = new Map(customers.map((c) => [String(c._id), c.name]));
+  const actorName = nameById.get(String(req.user.id));
+  const requesterName = nameById.get(String(request.from));
 
   if (action === 'decline') {
     const updated = await MoneyRequest.findOneAndUpdate({ _id: request.id, to: req.user.id, status: 'pending' }, { status: 'declined' }, { new: true });
@@ -239,8 +252,10 @@ more.post('/requests/:id/respond', allow('upi'), async (req, res) => {
 
   const accountId = str(req.body.accountId, 'accountId');
   await checkPin(req.user.id, accountId, req.body.pin);
-  const mine = await UpiProfile.findOne({ customer: req.user.id });
-  const requester = await UpiProfile.findOne({ customer: request.from });
+  const profiles = await UpiProfile.find({ customer: { $in: pairIds } }).select('customer upiId links.account').lean();
+  const profileByCustomer = new Map(profiles.map((p) => [String(p.customer), p]));
+  const mine = profileByCustomer.get(String(req.user.id));
+  const requester = profileByCustomer.get(String(request.from));
   if (!requester?.links.length) throw new HttpError(409, "Requester's account is unavailable");
   const requestId = `request:${request.id}`;
   const txnId = newTxnId();

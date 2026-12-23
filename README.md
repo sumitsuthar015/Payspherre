@@ -54,28 +54,48 @@ UPI sign-in uses a one-time code emailed through Brevo to the address saved on t
 
 ## Project structure
 
-    paysphere/
-      client/                     React app (Vite)
-        public/                   icons, web app manifest, service worker
-        src/
-          main.jsx                starts the app and picks the page from the address
-          pages/                  Bank.jsx (customer), Admin.jsx (staff), Upi.jsx (UPI app shell)
-          screens/                UPI app screens: Home, Pay, History, Rewards, Profile, Bills, Scan ...
-          components/             shared pieces: Icon, Sheet, Receipt, StatementView, FixedDeposits
-          lib/                    helpers: ui.jsx (api calls, formatting), qr.js, csv.js, settings.jsx
-          styles/                 style.css (bank and staff), upi.css (UPI app)
-      server/                     Express API
-        src/
-          index.js                connects MongoDB and Redis, starts the server
-          app.js                  builds the Express app and the error handler
-          config/                 Redis connection
-          middleware/             auth (JWT, roles, validation), rateLimit, security headers
-          models/                 Mongoose models
-          routes/                 bank, admin, upi, pay, rewards, more, realtime
-          services/               bankService, autopay scheduler, otp, email (Brevo)
-          utils/                  card, account and bill helpers, date helpers
-          scripts/                seed.js (staff users), demo.js (sample data)
-        test/                     automated tests
+```text
+paysphere/
+  render.yaml                     Render Blueprint (API + customer & staff static sites)
+  client/                         React 19 + Vite (builds dist-customer & dist-staff)
+    .env.example                  Client env template (VITE_API_URL, VITE_APP)
+    public/                       Icons, manifest-customer.json, manifest-staff.json, sw.js, offline.html, _headers, _redirects
+    src/
+      main.jsx                    Entrypoint selecting Bank, Admin, or UPI by route/app
+      pages/                      Bank.jsx (/), Admin.jsx (/admin), Upi.jsx (/upi)
+      screens/                    UPI screens (Home, Pay, History, Rewards, Profile, Bills, Scan, MyQr, Money, Chat, ...)
+      components/                 Shared UI (PinPad, Sheet, Receipt, StaffOps, StatementView, FixedDeposits, Icon, Shell)
+      lib/                        API, caching (cache.js), PWA (pwa.js), QR, CSV, settings, hooks
+      styles/                     style.css (shared + Bank/Staff), upi.css (UPI app)
+  server/                         Express 5 API + Modular Demo NPCI Switch
+    .env.example                  Grouped API env template (DB, Redis, secrets, switch, rail, simulator, Brevo)
+    src/
+      index.js                    Connects MongoDB, Redis, pub/sub, realtime, schedulers, HTTP server
+      app.js                      Express app (security, compression, hostGate, routes, error handler)
+      config/                     redis.js, pubsub.js (optional multi-instance fan-out)
+      middleware/                 auth.js, rateLimit.js, security.js
+      models/                     Mongoose schemas, append-only guards & compound indexes
+      routes/                     bank, admin, adminOps, upi, appLock, pay, qr, safety, rewards, more, realtime, webhooks
+      services/
+        psp/                      payerPsp.js (signs ReqPay / ReqRefund / ReqReturn envelopes)
+        switch/                   npciSwitch.js, envelope.js, recovery.js, circuitBreaker.js
+        banks/                    bankNode.js, bankRegistry.js (isolated SAHY / KONK / NILA ledgers)
+        providers/                demoBank.js, httpBank.js (pluggable bank rail adapters)
+        ledger.js                 Double-entry journal posting & balance verifier
+        reconciler.js             Idempotent pending recovery & daily balance report
+        jobQueue.js               Bounded-concurrency async queue with retries & dedup
+        autopay.js                AutoPay & scheduled-payment runner
+        risk.js, simulator.js, otp.js, email.js, appLock.js, bankService.js
+      utils/                      cache.js, bankProtocol.js, clock.js, paymentStates.js, qr.js, schedule.js, lib.js
+      scripts/                    seed.js (staff accounts), demo.js (sample customers & merchants)
+    test/                         Unit & integration tests (node --test)
+```
+
+### Demo NPCI Switch architecture
+- Every UPI payment, verification/reversal, refund, and wrong-recipient consent return flows **`Payer PSP → Demo NPCI Switch → Remitter / Source Bank → Beneficiary / Target Bank`** over HMAC-SHA256 signed envelopes.
+- `npciSwitch` and `payerPsp` never import `Account`, `Ledger`, `JournalEntry`, or `bcrypt`, and never read or mutate balances/PIN hashes.
+- Each bank (`SAHY`, `KONK`, `NILA`) keeps its own `bankCode`-scoped double-entry ledger using `SWITCH_SETTLEMENT`, protected by a per-bank circuit breaker (`CLOSED → OPEN → HALF_OPEN`).
+- Staff operations include `GET /api/admin/reports/settlement` (per-bank ledger balances, bilateral net settlement matrix, Switch-vs-Bank mismatches, breaker states, async queue stats) and redacted `ServiceMessageLog` hop traces on `GET /api/admin/transactions/:txnId`.
 
 ## Setup
 

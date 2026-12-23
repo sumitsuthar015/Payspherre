@@ -13,7 +13,7 @@ function makeAppendOnly(schema, label) {
   }
 }
 
-export const Customer = model('Customer', new Schema({
+const customer = new Schema({
   name: { type: String, required: true },
   mobile: { type: String, required: true, unique: true },
   email: { type: String, lowercase: true, trim: true, unique: true, sparse: true },
@@ -28,14 +28,19 @@ export const Customer = model('Customer', new Schema({
   merchantDescription: String,
   merchantCode: String, // 4-digit MCC (e.g. 5812 restaurants, 5411 grocery)
   merchantVerified: { type: Boolean, default: false },
-}, opts));
+}, opts);
+customer.index({ isMerchant: 1, name: 1 });
+customer.index({ createdAt: -1 });
+export const Customer = model('Customer', customer);
 
-export const Staff = model('Staff', new Schema({
+const staff = new Schema({
   username: { type: String, required: true, unique: true },
   passwordHash: { type: String, required: true },
   role: { type: String, enum: ['employee', 'manager'], required: true },
   tokenVersion: { type: Number, default: 0 },
-}, opts));
+}, opts);
+staff.index({ createdAt: -1 });
+export const Staff = model('Staff', staff);
 
 const auditLog = new Schema({
   actor: ref('Staff'),
@@ -65,6 +70,7 @@ const account = new Schema({
   },
 }, opts);
 account.index({ customer: 1, bankCode: 1 }, { unique: true }); // one account per bank
+account.index({ createdAt: -1 });
 export const Account = model('Account', account);
 
 const fixedDeposit = new Schema({
@@ -92,12 +98,14 @@ const ledger = new Schema({
   journalId: String,
 }, opts);
 ledger.index({ account: 1, createdAt: -1 });
+ledger.index({ createdAt: -1 });
 makeAppendOnly(ledger, 'Ledger');
 export const Ledger = model('Ledger', ledger);
 
 // Double-entry, append-only accounting journal. Every posting satisfies sum(debits) === sum(credits).
 export const SYSTEM_ACCOUNTS = Object.freeze([
   'CLEARING',
+  'SWITCH_SETTLEMENT',
   'DEPOSIT_POOL',
   'BILLER_POOL',
   'CASHBACK_POOL',
@@ -133,6 +141,7 @@ const journalLine = new Schema({
 const journalEntry = new Schema({
   journalId: { type: String, required: true, unique: true, immutable: true },
   txnId: { type: String, required: true, immutable: true },
+  bankCode: { type: String, immutable: true }, // SAHY | KONK | NILA (scoped per bank ledger)
   purpose: { type: String, enum: JOURNAL_PURPOSES, required: true, immutable: true },
   note: { type: String, maxlength: 200, immutable: true },
   lines: { type: [journalLine], required: true, immutable: true },
@@ -176,17 +185,22 @@ journalEntry.index(
   },
 );
 journalEntry.index({ txnId: 1, createdAt: 1 });
+journalEntry.index({ bankCode: 1, createdAt: -1 });
 journalEntry.index({ 'lines.accountId': 1, createdAt: -1 });
+journalEntry.index({ createdAt: -1 });
 makeAppendOnly(journalEntry, 'JournalEntry');
 export const JournalEntry = model('JournalEntry', journalEntry);
 
-export const DepositRequest = model('DepositRequest', new Schema({
+const depositRequest = new Schema({
   account: ref('Account'),
   amountPaise: { type: Number, required: true },
   requestedBy: ref('Staff'),
   decidedBy: { type: Schema.Types.ObjectId, ref: 'Staff' },
   status: { type: String, enum: ['pending', 'approved', 'rejected'], default: 'pending' },
-}, opts));
+}, opts);
+depositRequest.index({ status: 1, createdAt: -1 });
+depositRequest.index({ createdAt: -1 });
+export const DepositRequest = model('DepositRequest', depositRequest);
 
 export const UpiProfile = model('UpiProfile', new Schema({
   customer: { ...ref('Customer'), unique: true },
@@ -228,6 +242,9 @@ export const ScheduledPayment = model('ScheduledPayment', scheduledPayment);
 
 const payment = new Schema({
   txnId: { type: String, unique: true, sparse: true },
+  switchRefId: String,
+  remitterBankCode: String,
+  beneficiaryBankCode: String,
   rrn: { type: String, unique: true, sparse: true }, // 12-digit Retrieval Reference Number
   utr: String, // 16-char settlement Unique Transaction Reference
   bankRefId: String,
@@ -272,6 +289,9 @@ const payment = new Schema({
 }, opts);
 payment.index({ payer: 1, requestId: 1 }, { unique: true }); // a repeated click never pays twice
 payment.index({ state: 1, updatedAt: 1 });
+payment.index({ state: 1, createdAt: -1 });
+payment.index({ escalated: 1, createdAt: -1 });
+payment.index({ createdAt: -1 });
 payment.index({ payer: 1, state: 1, createdAt: -1 });
 payment.index({ payer: 1, createdAt: -1 });
 payment.index({ payee: 1, status: 1, createdAt: -1 });
@@ -344,7 +364,9 @@ const reconciliationRun = new Schema({
   totalDebitPaise: { type: Number, default: 0 },
   totalCreditPaise: { type: Number, default: 0 },
   mismatchCount: { type: Number, default: 0 },
+  switchMismatchCount: { type: Number, default: 0 },
   mismatches: { type: [Schema.Types.Mixed], default: [] },
+  perBank: { type: Schema.Types.Mixed },
   durationMs: { type: Number, default: 0 },
 }, opts);
 reconciliationRun.index({ createdAt: -1 });
@@ -376,6 +398,8 @@ const blockedPayee = new Schema({
   reason: { type: String, maxlength: 160, default: '' },
 }, opts);
 blockedPayee.index({ owner: 1, blockedCustomer: 1 }, { unique: true });
+blockedPayee.index({ owner: 1, createdAt: -1 });
+blockedPayee.index({ owner: 1, upiId: 1 });
 export const BlockedPayee = model('BlockedPayee', blockedPayee);
 
 // Disputes, wrong-recipient return requests, fraud reports, and complaint tickets
@@ -401,6 +425,8 @@ const dispute = new Schema({
 }, opts);
 dispute.index({ raisedBy: 1, createdAt: -1 });
 dispute.index({ counterparty: 1, status: 1, createdAt: -1 });
+dispute.index({ status: 1, createdAt: -1 });
+dispute.index({ createdAt: -1 });
 dispute.index({ txnId: 1 });
 export const Dispute = model('Dispute', dispute);
 
@@ -418,6 +444,8 @@ const refund = new Schema({
   status: { type: String, enum: ['SUCCESS'], default: 'SUCCESS' },
 }, opts);
 refund.index({ merchant: 1, idempotencyKey: 1 }, { unique: true });
+refund.index({ merchant: 1, createdAt: -1 });
+refund.index({ customer: 1, createdAt: -1 });
 refund.index({ txnId: 1, createdAt: -1 });
 export const Refund = model('Refund', refund);
 
@@ -436,6 +464,7 @@ const adjustmentRequest = new Schema({
   decidedAt: Date,
 }, opts);
 adjustmentRequest.index({ status: 1, createdAt: -1 });
+adjustmentRequest.index({ createdAt: -1 });
 export const AdjustmentRequest = model('AdjustmentRequest', adjustmentRequest);
 
 // Replay-protection log for signed async bank/PSP webhooks
@@ -450,3 +479,61 @@ const bankWebhookEvent = new Schema({
 }, opts);
 bankWebhookEvent.index({ txnId: 1, createdAt: -1 });
 export const BankWebhookEvent = model('BankWebhookEvent', bankWebhookEvent);
+
+// Authoritative Demo NPCI Switch transaction tracker (never holds or edits bank balances)
+const switchTransaction = new Schema({
+  switchRefId: { type: String, required: true, unique: true },
+  txnId: { type: String, required: true, unique: true },
+  rrn: { type: String, required: true },
+  idempotencyKey: { type: String, required: true },
+  payerId: ref('Customer'),
+  payeeId: { type: Schema.Types.ObjectId, ref: 'Customer' },
+  payerUpi: String,
+  payeeUpi: String,
+  remitterBankCode: { type: String, required: true },
+  beneficiaryBankCode: { type: String, required: true },
+  amountPaise: { type: Number, required: true, min: 1 },
+  isMerchantPayment: { type: Boolean, default: false },
+  state: {
+    type: String,
+    enum: ['INITIATED', 'DEBITED', 'CREDITED', 'SUCCESS', 'FAILED', 'CREDIT_PENDING', 'REVERSAL_PENDING', 'REVERSED'],
+    default: 'INITIATED',
+  },
+  responseCode: { type: String, default: '91' },
+  reason: String,
+  debitBankRefId: String,
+  creditBankRefId: String,
+  reversalBankRefId: String,
+  debitUtr: String,
+  creditUtr: String,
+  creditAttempts: { type: Number, default: 0 },
+  reversalAttempts: { type: Number, default: 0 },
+  reversalDueAt: Date,
+  compensationPaidPaise: { type: Number, default: 0, min: 0 },
+  escalated: { type: Boolean, default: false },
+  lockedUntil: Date,
+}, opts);
+switchTransaction.index({ payerId: 1, idempotencyKey: 1 }, { unique: true });
+switchTransaction.index({ state: 1, updatedAt: 1 });
+switchTransaction.index({ createdAt: -1 });
+switchTransaction.index({ remitterBankCode: 1, beneficiaryBankCode: 1, state: 1 });
+export const SwitchTransaction = model('SwitchTransaction', switchTransaction);
+
+// Append-only hop-by-hop signed service message log (PSP <-> Switch <-> Banks); PINs are never stored
+const serviceMessageLog = new Schema({
+  msgId: { type: String, required: true, unique: true, immutable: true },
+  msgType: { type: String, required: true, immutable: true },
+  source: { type: String, required: true, immutable: true },
+  target: { type: String, required: true, immutable: true },
+  txnId: { type: String, required: true, immutable: true },
+  rrn: { type: String, immutable: true },
+  responseCode: { type: String, immutable: true },
+  status: { type: String, immutable: true },
+  verified: { type: Boolean, default: true, immutable: true },
+  latencyMs: { type: Number, default: 0, immutable: true },
+  summary: { type: String, maxlength: 240, immutable: true },
+  meta: { type: Schema.Types.Mixed, immutable: true },
+}, opts);
+serviceMessageLog.index({ txnId: 1, createdAt: 1 });
+makeAppendOnly(serviceMessageLog, 'ServiceMessageLog');
+export const ServiceMessageLog = model('ServiceMessageLog', serviceMessageLog);

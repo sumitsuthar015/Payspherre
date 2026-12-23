@@ -1,4 +1,6 @@
+import { memo, useMemo, useState } from 'react';
 import Icon from '../components/Icon.jsx';
+import Receipt from '../components/Receipt.jsx';
 import { rupees } from '../lib/ui.jsx';
 import { Rows } from './History.jsx';
 import MerchantList from './MerchantList.jsx';
@@ -36,18 +38,22 @@ export function CardHead({ title, action, onAction }) {
   );
 }
 
-export default function Home({ token, logout, name, upiId, account, history, people, merchants, onTransfer, onBalance, onScan, onSend, onPerson, onHistory, onBill, onAllBills, onAllPeople, onMoney, onMerchantPay, onRewards, onMyQr }) {
-  const now = new Date();
-  const hour = now.getHours();
-  const greeting = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
-  const monthLabel = now.toLocaleString('en-IN', { month: 'long' });
-
-  const monthRows = history.filter((r) => {
-    const d = new Date(r.at);
-    return r.status === 'success' && !r.self && d.getMonth() === now.getMonth() && d.getFullYear() === now.getFullYear();
-  });
-  const monthOut = monthRows.filter((r) => r.sent).reduce((s, r) => s + r.amountPaise, 0);
-  const monthIn = monthRows.filter((r) => !r.sent).reduce((s, r) => s + r.amountPaise, 0);
+function Home({ token, logout, name, upiId, account, accounts = [], isMerchant = false, onChanged, history, people, merchants, onTransfer, onBalance, onScan, onSend, onPerson, onHistory, onBill, onAllBills, onAllPeople, onMoney, onMerchantPay, onRewards, onMyQr }) {
+  const [selectedTx, setSelectedTx] = useState(null);
+  const { greeting, monthLabel, monthOut, monthIn } = useMemo(() => {
+    const now = new Date();
+    const hour = now.getHours();
+    const monthRows = history.filter((r) => {
+      const d = new Date(r.at);
+      return r.status === 'success' && !r.self && d.getMonth() === now.getMonth() && d.getFullYear() === now.getFullYear();
+    });
+    return {
+      greeting: hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening',
+      monthLabel: now.toLocaleString('en-IN', { month: 'long' }),
+      monthOut: monthRows.filter((r) => r.sent).reduce((s, r) => s + r.amountPaise, 0),
+      monthIn: monthRows.filter((r) => !r.sent).reduce((s, r) => s + r.amountPaise, 0),
+    };
+  }, [history]);
 
   return (
     <div className="home-layout">
@@ -144,7 +150,7 @@ export default function Home({ token, logout, name, upiId, account, history, peo
 
       <section className="panel home-area-recent">
         <CardHead title="Recent activity" action="View all" onAction={onHistory} />
-        <Rows rows={history.slice(0, 5)} />
+        <Rows rows={history.slice(0, 5)} onSelect={setSelectedTx} />
       </section>
 
       <div className="home-rail home-area-transfer">
@@ -191,6 +197,19 @@ export default function Home({ token, logout, name, upiId, account, history, peo
           <MerchantList token={token} logout={logout} merchants={merchants} onPay={onMerchantPay} />
         </div>
       )}
+      {selectedTx && (
+        <Receipt
+          transaction={selectedTx}
+          token={token}
+          accounts={accounts.length ? accounts : [account].filter(Boolean)}
+          isMerchant={isMerchant}
+          logout={logout}
+          onUpdated={onChanged}
+          close={() => setSelectedTx(null)}
+        />
+      )}
     </div>
   );
 }
+
+export default memo(Home);

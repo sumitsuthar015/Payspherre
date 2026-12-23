@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import mongoose from 'mongoose';
-import { BankWebhookEvent, Notification, Payment } from '../models/index.js';
+import { BankWebhookEvent, Notification, Payment, SwitchTransaction } from '../models/index.js';
 import { HttpError, str } from '../middleware/auth.js';
 import { PAYMENT_STATES } from '../utils/paymentStates.js';
 import { RESPONSE_CODES, verifyBankWebhookSignature } from '../utils/bankProtocol.js';
@@ -107,6 +107,11 @@ webhooks.post('/bank', async (req, res) => {
             body: `Server confirmed: Rs ${(fresh.amountPaise / 100).toFixed(2)} received from ${fresh.payerName} (${fresh.txnId}${fresh.rrn ? `, RRN ${fresh.rrn}` : ''})`,
             payment: fresh._id,
           }], { session });
+          await SwitchTransaction.updateOne(
+            { txnId: fresh.txnId },
+            { $set: { state: PAYMENT_STATES.SUCCESS, responseCode, ...(bankRefId && { creditBankRefId: bankRefId }), ...(utr && { creditUtr: utr }) } },
+            { session },
+          );
           outcome = 'SUCCESS';
         } else {
           outcome = `NOOP_${fresh.state}`;
@@ -125,6 +130,11 @@ webhooks.post('/bank', async (req, res) => {
             meta: { eventId, responseCode },
             session,
           });
+          await SwitchTransaction.updateOne(
+            { txnId: fresh.txnId },
+            { $set: { state: PAYMENT_STATES.REVERSAL_PENDING, responseCode, reason: reason || 'Beneficiary credit rejected by bank webhook' } },
+            { session },
+          );
           outcome = 'REVERSAL_PENDING';
         } else {
           outcome = `NOOP_${fresh.state}`;
@@ -134,6 +144,7 @@ webhooks.post('/bank', async (req, res) => {
           if (await hasJournalLeg(fresh.txnId, 'PAYMENT_CREDIT', session)) {
             outcome = 'ESCALATED_CREDIT_EXISTS';
             await Payment.updateOne({ _id: fresh._id }, { $set: { escalated: true } }, { session });
+            await SwitchTransaction.updateOne({ txnId: fresh.txnId }, { $set: { escalated: true } }, { session });
           } else {
             const alreadyReversed = await hasJournalLeg(fresh.txnId, 'PAYMENT_REVERSAL', session);
             let reversalJournalId = fresh.reversalJournalId;
@@ -160,6 +171,11 @@ webhooks.post('/bank', async (req, res) => {
               meta: { eventId },
               session,
             });
+            await SwitchTransaction.updateOne(
+              { txnId: fresh.txnId },
+              { $set: { state: PAYMENT_STATES.REVERSED, responseCode, escalated: false, ...(bankRefId && { reversalBankRefId: bankRefId }) } },
+              { session },
+            );
             outcome = 'REVERSED';
           }
         } else {

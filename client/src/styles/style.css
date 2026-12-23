@@ -14,7 +14,7 @@
   --border-strong: #cbd5e1;
   --text: #0f172a;
   --muted: #475569;
-  --subtle: #64748b;
+  --subtle: #475569;
 
   --primary: #2563eb;
   --primary-hover: #1d4ed8;
@@ -22,11 +22,11 @@
   --primary-ink: #1d4ed8;
   --primary-text: #ffffff;
 
-  --good: #059669;
+  --good: #047857;
   --good-soft: #ecfdf5;
-  --bad: #dc2626;
+  --bad: #b91c1c;
   --bad-soft: #fef2f2;
-  --warn: #b45309;
+  --warn: #92400e;
   --warn-soft: #fffbeb;
 
   --hero-bg: linear-gradient(128deg, #0b1222 0%, #111f3d 42%, #1d3f8a 82%, #2563eb 100%);
@@ -65,12 +65,12 @@ html[data-theme="dark"] {
   --border: #1e293b;
   --border-strong: #334155;
   --text: #f8fafc;
-  --muted: #94a3b8;
-  --subtle: #64748b;
+  --muted: #cbd5e1;
+  --subtle: #94a3b8;
 
-  --primary: #3b82f6;
-  --primary-hover: #60a5fa;
-  --primary-soft: rgb(59 130 246 / .16);
+  --primary: #2563eb;
+  --primary-hover: #1d4ed8;
+  --primary-soft: rgb(59 130 246 / .18);
   --primary-ink: #93c5fd;
   --primary-text: #ffffff;
 
@@ -466,7 +466,7 @@ tbody tr:last-child td { border-bottom: 0; }
 tbody tr:hover { background: color-mix(in srgb, var(--surface-2) 60%, transparent); }
 .statement-page td:nth-child(2) { white-space: normal; min-width: 160px; }
 .admin-panel td.email-cell { max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
-.staff-login-wrap { min-height: 100dvh; display: grid; place-items: center; padding: 24px 16px; }
+.staff-login-wrap { min-height: 100dvh; max-width: none; margin: 0; display: grid; place-items: center; padding: 24px 16px; }
 .staff-login-card { width: 100%; max-width: 420px; display: flex; flex-direction: column; gap: 18px; }
 .staff-login-card .card { margin: 0; }
 .role-pill { font-size: .72rem; font-weight: 700; text-transform: capitalize; padding: 4px 10px; border-radius: 999px; background: var(--primary-soft); color: var(--primary-ink); }
@@ -511,6 +511,8 @@ html[data-reduce-motion="true"] *, html[data-reduce-motion="true"] *::before, ht
 /* ---------- Bank Portal: Auth Split Screen ---------- */
 .bank-auth-shell {
   min-height: 100dvh;
+  max-width: none;
+  margin: 0;
   display: grid;
   place-items: center;
   padding: 24px 16px;
@@ -551,7 +553,7 @@ html[data-reduce-motion="true"] *, html[data-reduce-motion="true"] *::before, ht
   color: #e2e8f0;
 }
 .bank-auth-features li svg { width: 18px; height: 18px; color: #93c5fd; flex: none; margin-top: 2px; }
-.bank-auth-disclaimer { margin-top: auto; color: #94a3b8; font-size: .76rem; }
+.bank-auth-disclaimer { margin-top: auto; color: #e2e8f0; font-size: .78rem; }
 
 .bank-auth-card { padding: 32px; display: flex; flex-direction: column; gap: 22px; background: var(--surface); }
 .segmented {
@@ -598,9 +600,8 @@ html[data-reduce-motion="true"] *, html[data-reduce-motion="true"] *::before, ht
   position: sticky;
   top: 0;
   z-index: 10;
-  background: color-mix(in srgb, var(--surface) 90%, transparent);
+  background: color-mix(in srgb, var(--surface) 97%, transparent);
   border-bottom: 1px solid var(--border);
-  backdrop-filter: blur(12px);
 }
 .bank-topbar-inner {
   max-width: 1180px;
@@ -833,3 +834,8 @@ main.bank-wide { max-width: 1180px; padding: 24px 20px 56px; display: flex; flex
 .sim-toggle input[type="checkbox"] { width: auto; margin-top: 3px; }
 .sim-toggle span { display: flex; flex-direction: column; gap: 2px; }
 .sim-toggle small { font-size: .78rem; }
+.sim-toggle.compact { padding: 7px 10px; align-items: center; }
+.sim-toggle.compact input[type="checkbox"] { margin-top: 0; }
+.route-pill { display: inline-block; margin-left: 6px; padding: 2px 7px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--border); font-size: .7rem; color: var(--muted); }
+.bank-balance-cards, .breaker-strip { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; }
+.bank-sim-card { display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: var(--radius-md); background: var(--surface); border: 1px solid var(--border); }

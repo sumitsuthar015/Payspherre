@@ -22,8 +22,9 @@ logs/
 Thumbs.db
 desktop.ini
 
-# Archives
+# Archives & temporary test output
 *.zip
+*.tmp
 
 # Built apps (Render builds them itself)
 dist-*/

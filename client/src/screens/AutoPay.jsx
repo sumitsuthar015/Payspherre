@@ -50,9 +50,22 @@ export default function AutoPay({ token, accounts, logout, close, onCount }) {
 
   const changeStatus = (mandate, action) => run(async () => {
     setMessage('');
-    await api(`/upi/mandates/${mandate.id}/status`, { token, body: { action } });
+    const nextStatus = action === 'cancel' ? 'cancelled' : action === 'pause' ? 'paused' : 'active';
+    const prev = mandates;
+    const optimistic = mandates.map((m) => (m.id === mandate.id ? { ...m, status: nextStatus } : m));
+    // Optimistic UI: reflect mandate status & active count immediately, rolling back on failure
+    setMandates(optimistic);
+    onCount(optimistic.filter((m) => m.status === 'active').length);
     setMessage(action === 'cancel' ? 'Mandate cancelled' : action === 'pause' ? 'Mandate paused' : 'Mandate resumed');
-    await load();
+    try {
+      await api(`/upi/mandates/${mandate.id}/status`, { token, body: { action } });
+      await load();
+    } catch (err) {
+      setMandates(prev);
+      onCount(prev.filter((m) => m.status === 'active').length);
+      setMessage('');
+      throw err;
+    }
   });
 
   const acct = pending ? accounts.find((a) => a.id === pending.accountId) : null;

@@ -11,6 +11,7 @@ import { loadPeople, loadNotifications } from './more.js';
 import { nextMandateDate } from '../utils/schedule.js';
 import { issueOtp, verifyOtp, otpDeliveryReady, reserveOtpSlot, releaseOtpSlot } from '../services/otp.js';
 import { sendSecurityAlert } from '../services/email.js';
+import { memoizeTtl } from '../utils/cache.js';
 
 export const upi = Router();
 const MAX_MANDATES_PER_USER = 20;
@@ -45,15 +46,15 @@ upi.post('/verify', async (req, res) => {
   if (!/^\d{6}$/.test(otp) || !(await verifyOtp(email, otp))) throw new HttpError(401, 'Wrong or expired OTP');
   const customer = await bankService.findCustomerByEmail(email);
   if (!customer) throw new HttpError(404, 'No demo bank profile for this email');
-  const person = await Customer.findById(customer.id).select('dob');
-  if (!person?.dob) throw new HttpError(403, 'Add your date of birth on the demo bank page first (UPI is for 18+)');
-  if (!isAdult(person.dob)) throw new HttpError(403, 'UPI is only for people aged 18 or older');
+  // Single query loads dob + optional appPinHash + token/pin versions (eliminates duplicate findById)
+  const lock = await Customer.findById(customer.id).select('+appPinHash dob appPinVersion tokenVersion');
+  if (!lock?.dob) throw new HttpError(403, 'Add your date of birth on the demo bank page first (UPI is for 18+)');
+  if (!isAdult(lock.dob)) throw new HttpError(403, 'UPI is only for people aged 18 or older');
   // A valid email OTP proves who the person is, so "forgot PIN" removes the old app PIN and signs out other sessions
-  const lock = await Customer.findById(customer.id).select('+appPinHash');
   let pinReset = false;
   if (lock?.appPinHash && req.body.resetPin === true) {
     lock.appPinHash = undefined;
-    lock.appPinVersion += 1;
+    lock.appPinVersion = (lock.appPinVersion ?? 0) + 1;
     lock.tokenVersion = (lock.tokenVersion ?? 0) + 1;
     await lock.save();
     pinReset = true;
@@ -95,28 +96,31 @@ async function loadMe(userId) {
   };
 }
 
-async function loadMerchants() {
-  const merchants = await Customer.find({ isMerchant: true })
-    .select('name merchantCategory merchantDescription merchantCode merchantVerified')
-    .sort({ name: 1 })
-    .limit(100)
-    .lean();
-  const ids = merchants.map((merchant) => merchant._id);
-  const profiles = ids.length ? await UpiProfile.find({ customer: { $in: ids } }).select('customer upiId').lean() : [];
-  const upiById = new Map(profiles.map((profile) => [String(profile.customer), profile.upiId]));
-  return merchants
-    .map((merchant) => {
-      const upiId = upiById.get(String(merchant._id));
-      return upiId && {
-        name: merchant.name,
-        upiId,
-        category: merchant.merchantCategory,
-        description: merchant.merchantDescription,
-        mcc: merchant.merchantCode || null,
-        verifiedMerchant: Boolean(merchant.merchantVerified),
-      };
-    })
-    .filter(Boolean);
+export function loadMerchants() {
+  // Merchant directory rarely changes; cache for 60s and invalidate on manager updates
+  return memoizeTtl('merchants', 60_000, async () => {
+    const merchants = await Customer.find({ isMerchant: true })
+      .select('name merchantCategory merchantDescription merchantCode merchantVerified')
+      .sort({ name: 1 })
+      .limit(100)
+      .lean();
+    const ids = merchants.map((merchant) => merchant._id);
+    const profiles = ids.length ? await UpiProfile.find({ customer: { $in: ids } }).select('customer upiId').lean() : [];
+    const upiById = new Map(profiles.map((profile) => [String(profile.customer), profile.upiId]));
+    return merchants
+      .map((merchant) => {
+        const upiId = upiById.get(String(merchant._id));
+        return upiId && {
+          name: merchant.name,
+          upiId,
+          category: merchant.merchantCategory,
+          description: merchant.merchantDescription,
+          mcc: merchant.merchantCode || null,
+          verifiedMerchant: Boolean(merchant.merchantVerified),
+        };
+      })
+      .filter(Boolean);
+  });
 }
 
 // Single round-trip bootstrap: 1 auth check instead of 5 parallel TLS+DB auth lookups

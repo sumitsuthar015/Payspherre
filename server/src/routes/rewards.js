@@ -11,8 +11,14 @@ const MIN_PAYMENT = 10_000; // payments of Rs 100 or more earn one card
 const eligible = (payer) => ({ payer, status: 'success', self: { $ne: true }, amountPaise: { $gte: MIN_PAYMENT } });
 
 rewards.get('/rewards', allow('upi'), async (req, res) => {
-  const rows = await Payment.find(eligible(req.user.id)).sort({ createdAt: -1 }).limit(100);
-  res.json(rows.map((p) => ({ id: p.id, from: p.payeeName, bill: !p.payee, rewardPaise: p.rewardPaise ?? null })));
+  const rows = await Payment.find(eligible(req.user.id)).sort({ createdAt: -1 }).limit(100).lean();
+  res.json(rows.map((p) => ({
+    id: String(p._id),
+    from: p.payeeName,
+    bill: !p.payee,
+    rewardPaise: p.rewardPaise ?? null,
+    at: p.createdAt,
+  })));
 });
 
 rewards.post('/rewards/:id/claim', allow('upi'), async (req, res) => {

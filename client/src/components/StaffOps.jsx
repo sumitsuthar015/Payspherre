@@ -56,6 +56,7 @@ export function TransactionsTab({ token, logout }) {
           <div className="ops-kv">
             <div><small>Amount</small><b>{rupees(detail.payment.amountPaise)}</b></div>
             <div><small>Refunded</small><b>{rupees(detail.payment.refundedPaise || 0)}</b></div>
+            <div><small>Switch ref / route</small><b className="mono">{detail.payment.switchRefId || '—'}{detail.payment.remitterBankCode && detail.payment.beneficiaryBankCode ? ` (${detail.payment.remitterBankCode} → ${detail.payment.beneficiaryBankCode})` : ''}</b></div>
             <div><small>RRN / Resp code</small><b className="mono">{detail.payment.rrn || '—'} · {detail.payment.responseCode || '—'}</b></div>
             <div><small>UTR</small><b className="mono">{detail.payment.utr || '—'}</b></div>
             <div><small>Payer</small><b>{detail.payment.payerName}</b></div>
@@ -82,15 +83,38 @@ export function TransactionsTab({ token, logout }) {
             </ul>
           )}
 
+          <h4>Signed Switch hop trace</h4>
+          {!detail.messages?.length ? <p className="muted">No inter-service hops recorded (legacy transaction).</p> : (
+            <div className="table-wrap">
+              <table>
+                <thead><tr><th>Msg</th><th>Route</th><th>Status</th><th>Code</th><th>Sig</th><th>Latency</th><th>Summary</th></tr></thead>
+                <tbody>
+                  {detail.messages.map((m) => (
+                    <tr key={m.msgId}>
+                      <td className="mono">{m.msgType}</td>
+                      <td className="mono">{m.source} → {m.target}</td>
+                      <td><span className={`badge ${m.status === 'SUCCESS' || m.status === 'CREDITED' || m.status === 'DEBITED' ? 'ok' : m.status === 'FAILED' || m.status === 'BAD_SIG' || m.status === 'CIRCUIT_OPEN' ? 'bad' : ''}`}>{m.status || '—'}</span></td>
+                      <td className="mono">{m.responseCode || '—'}</td>
+                      <td>{m.verified ? 'OK' : 'FAIL'}</td>
+                      <td className="mono">{m.latencyMs}ms</td>
+                      <td>{m.summary}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+
           <h4>Double-entry journal entries</h4>
           {detail.journals.length === 0 ? <p className="muted">No journal rows for this transaction.</p> : (
             <div className="table-wrap">
               <table>
-                <thead><tr><th>Journal</th><th>Purpose</th><th>Debit lines</th><th>Credit lines</th></tr></thead>
+                <thead><tr><th>Journal</th><th>Bank</th><th>Purpose</th><th>Debit lines</th><th>Credit lines</th></tr></thead>
                 <tbody>
                   {detail.journals.map((j) => (
                     <tr key={j.journalId}>
                       <td className="mono">{j.journalId}</td>
+                      <td className="mono">{j.bankCode || 'LEGACY'}</td>
                       <td>{j.purpose}</td>
                       <td className="mono">{j.lines.filter((l) => l.side === 'debit').map((l) => `${l.systemCode || String(l.accountId).slice(-6)} ${rupees(l.amountPaise)}`).join(', ')}</td>
                       <td className="mono">{j.lines.filter((l) => l.side === 'credit').map((l) => `${l.systemCode || String(l.accountId).slice(-6)} ${rupees(l.amountPaise)}`).join(', ')}</td>
@@ -136,7 +160,12 @@ export function TransactionsTab({ token, logout }) {
             {rows.map((r) => (
               <tr key={r.id}>
                 <td className="mono">{r.txnId}{r.rrn && <small className="muted" style={{ display: 'block' }}>RRN {r.rrn}</small>}</td>
-                <td>{r.payerName} → {r.payeeName}</td>
+                <td>
+                  {r.payerName} → {r.payeeName}
+                  {r.remitterBankCode && r.beneficiaryBankCode && (
+                    <small className="route-pill mono">{r.remitterBankCode} → {r.beneficiaryBankCode}</small>
+                  )}
+                </td>
                 <td>{rupees(r.amountPaise)}</td>
                 <td><span className={`badge ${r.status === 'success' ? 'ok' : r.status === 'failed' ? 'bad' : ''}`}>{r.state}</span></td>
                 <td>{r.escalated && <span className="badge bad">Escalated</span>}{r.riskFlags?.length > 0 && <small className="muted"> {r.riskFlags.join(', ')}</small>}</td>
@@ -320,6 +349,7 @@ export function AdjustmentsTab({ token, role, staffId, accounts, logout, onRefre
 
 export function ReconcileSimTab({ token, role, logout }) {
   const [report, setReport] = useState(null);
+  const [settlementData, setSettlementData] = useState(null);
   const [sim, setSim] = useState(null);
   const [dupTxnId, setDupTxnId] = useState('');
   const [dupResult, setDupResult] = useState(null);
@@ -327,17 +357,25 @@ export function ReconcileSimTab({ token, role, logout }) {
   const [error, run] = useRun(logout);
 
   const load = useCallback(async () => {
-    const [rep, simState] = await Promise.all([
+    const [rep, settle, simState] = await Promise.all([
       api('/admin/reports/reconciliation', { token }),
+      api('/admin/reports/settlement', { token }),
       api('/admin/simulator', { token }),
     ]);
     setReport(rep);
+    setSettlementData(settle);
     setSim(simState);
   }, [token]);
   useEffect(() => { run(load); }, [load]);
 
-  const runReconcile = () => run(async () => {
+  const runReconcile = (asyncMode = false) => run(async () => {
     setNotice('');
+    if (asyncMode) {
+      const queued = await api('/admin/reconcile/run', { token, body: { async: true } });
+      setNotice(queued.deduped ? 'Async reconciliation already queued.' : `Queued async reconciliation (active=${queued.queue.active}, queued=${queued.queue.queued}).`);
+      await load();
+      return;
+    }
     const result = await api('/admin/reconcile/run', { token, body: {} });
     setNotice(`Reconciliation ${result.runId} checked ${result.checkedCount} pending payment(s): ${result.creditedCount} credited, ${result.reversedCount} reversed, ${result.escalatedCount} escalated.`);
     await load();
@@ -348,9 +386,23 @@ export function ReconcileSimTab({ token, role, logout }) {
     setSim(await api('/admin/simulator', { token, body: { [key]: value } }));
   });
 
+  const toggleBankList = (listKey, bankCode, checked) => run(async () => {
+    setNotice('');
+    const current = Array.isArray(sim?.state?.[listKey]) ? sim.state[listKey] : [];
+    const nextList = checked ? [...new Set([...current, bankCode])] : current.filter((b) => b !== bankCode);
+    setSim(await api('/admin/simulator', { token, body: { [listKey]: nextList } }));
+  });
+
   const resetSim = () => run(async () => {
     setSim(await api('/admin/simulator', { token, body: { reset: true } }));
-    setNotice('Simulator flags reset.');
+    setNotice('Simulator flags and circuit breakers reset.');
+    await load();
+  });
+
+  const resetBreakersOnly = () => run(async () => {
+    setSim(await api('/admin/simulator', { token, body: { resetBreakers: true } }));
+    setNotice('Circuit breakers reset to CLOSED.');
+    await load();
   });
 
   const updateClock = (body) => run(async () => {
@@ -385,7 +437,8 @@ export function ReconcileSimTab({ token, role, logout }) {
           <h2>Ledger balance &amp; reconciliation report</h2>
           <div className="row-actions">
             <button type="button" className="ghost sm-btn" onClick={() => run(load)}>Refresh</button>
-            {role === 'manager' && <button type="button" className="sm-btn" onClick={runReconcile}>Run reconciliation now</button>}
+            {role === 'manager' && <button type="button" className="ghost sm-btn" onClick={() => runReconcile(true)}>Queue async</button>}
+            {role === 'manager' && <button type="button" className="sm-btn" onClick={() => runReconcile(false)}>Run reconciliation now</button>}
           </div>
         </div>
         {report && (
@@ -401,9 +454,57 @@ export function ReconcileSimTab({ token, role, logout }) {
               <small className="muted">D {rupees(report.overall.totalDebitPaise)} / C {rupees(report.overall.totalCreditPaise)}</small>
             </div>
             <div className="stat">
-              <small>Total entries</small>
-              <b>{report.overall.entryCount}</b>
+              <small>Total journals</small>
+              <b>{report.overall.journalCount}</b>
+              <small className="muted">Switch mismatches: {settlementData?.switchMismatches?.length ?? 0}</small>
             </div>
+          </div>
+        )}
+        {settlementData?.perBank?.banks && (
+          <div className="ops-detail">
+            <h3>Per-bank ledger balances</h3>
+            <div className="bank-balance-cards">
+              {Object.entries(settlementData.perBank.banks).map(([code, rep]) => (
+                <div className="stat" key={code}>
+                  <small>{code}</small>
+                  <b><span className={`badge ${rep.balanced ? 'ok' : 'bad'}`}>{rep.balanced ? 'Balanced' : `${rep.mismatches.length} err`}</span></b>
+                  <small className="muted">D {rupees(rep.totalDebitPaise)} / C {rupees(rep.totalCreditPaise)}</small>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+        {settlementData?.settlement && (
+          <div className="ops-detail">
+            <div className="bar">
+              <h3>Inter-bank net settlement matrix</h3>
+              <small className="muted">{settlementData.settlement.crossBankCount} cross-bank · {rupees(settlementData.settlement.crossBankVolumePaise)}</small>
+            </div>
+            <div className="table-wrap">
+              <table>
+                <thead><tr><th>Pair</th><th>Gross A → B</th><th>Gross B → A</th><th>Net obligation</th></tr></thead>
+                <tbody>
+                  {settlementData.settlement.pairs.map((p) => (
+                    <tr key={`${p.bankA}-${p.bankB}`}>
+                      <td className="mono">{p.bankA} ↔ {p.bankB}</td>
+                      <td className="mono">{rupees(p.aToBPaise)}</td>
+                      <td className="mono">{rupees(p.bToAPaise)}</td>
+                      <td className="mono">{p.netPaise === 0 ? 'Settled (₹0.00)' : `${p.payerBank} owes ${p.receiverBank} ${rupees(p.netPaise)}`}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+        {settlementData?.switchMismatches?.length > 0 && (
+          <div className="ops-detail">
+            <h3>Switch vs Bank mismatches</h3>
+            <ul className="audit-list">
+              {settlementData.switchMismatches.map((m, i) => (
+                <li key={`${m.txnId}-${i}`}><span className="mono">{m.type} · {m.txnId}: {m.detail}</span></li>
+              ))}
+            </ul>
           </div>
         )}
         {report?.overall?.mismatches?.length > 0 && (
@@ -461,6 +562,52 @@ export function ReconcileSimTab({ token, role, logout }) {
                 </label>
               ))}
             </div>
+            <div className="ops-detail">
+              <div className="bar">
+                <h3>Per-bank outages &amp; circuit breakers</h3>
+                {role === 'manager' && sim.enabled && (
+                  <button type="button" className="ghost sm-btn" onClick={resetBreakersOnly}>Reset breakers</button>
+                )}
+              </div>
+              <div className="breaker-strip">
+                {['SAHY', 'KONK', 'NILA'].map((code) => {
+                  const br = sim.breakers?.[code] || { state: 'CLOSED', consecutiveFailures: 0 };
+                  return (
+                    <div className="bank-sim-card" key={code}>
+                      <div className="bar">
+                        <b className="mono">{code}</b>
+                        <span className={`badge ${br.state === 'CLOSED' ? 'ok' : br.state === 'OPEN' ? 'bad' : ''}`}>{br.state}</span>
+                      </div>
+                      <label className="sim-toggle compact">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(sim.state.offlineBanks?.includes(code))}
+                          disabled={role !== 'manager' || !sim.enabled}
+                          onChange={(e) => toggleBankList('offlineBanks', code, e.target.checked)}
+                        />
+                        <span>Offline</span>
+                      </label>
+                      <label className="sim-toggle compact">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(sim.state.slowBanks?.includes(code))}
+                          disabled={role !== 'manager' || !sim.enabled}
+                          onChange={(e) => toggleBankList('slowBanks', code, e.target.checked)}
+                        />
+                        <span>Slow credit</span>
+                      </label>
+                      <small className="muted">Failures: {br.consecutiveFailures}</small>
+                    </div>
+                  );
+                })}
+              </div>
+              {sim.queue && (
+                <small className="muted mono">
+                  Async queue: queued={sim.queue.queued} · active={sim.queue.active} · completed={sim.queue.completed} · retried={sim.queue.retried} · failed={sim.queue.failed}
+                </small>
+              )}
+            </div>
+
             {role === 'manager' && sim.enabled && (
               <div className="row-actions">
                 <button type="button" className="ghost sm-btn" onClick={resetSim}>Reset all simulator flags</button>

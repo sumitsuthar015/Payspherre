@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, rupees, useRun } from '../lib/ui.jsx';
+import { cachedFetch } from '../lib/cache.js';
 import Icon from '../components/Icon.jsx';
 
 const CATEGORIES = [['fastag', 'car', 'FASTag'], ['broadband', 'wifi', 'Broadband'], ['dth', 'tv', 'DTH'], ['water', 'drop', 'Water']];
@@ -13,7 +14,7 @@ export default function Bills({ token, mobile, logout, onBill, close }) {
   const reference = mobile.slice(-8);
 
   const load = useCallback(async () => {
-    const all = await api('/upi/billers', { token });
+    const all = await cachedFetch('upi-billers', 3_600_000, () => api('/upi/billers', { token }));
     setBillers(all);
     const provider = all.electricity.providers[0];
     setDue({ provider, ...(await api('/upi/bill-fetch', { token, body: { type: 'electricity', provider, reference } })) });

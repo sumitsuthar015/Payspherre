@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Icon from './Icon.jsx';
 
 // Custom on-screen numeric keypad for 6-digit UPI PIN and 4-digit App Lock PIN.
@@ -19,22 +19,30 @@ export default function PinPad({
   extra = null,
 }) {
   const [reveal, setReveal] = useState(false);
+  const valueRef = useRef(value);
+  valueRef.current = value;
 
   const pushDigit = (digit) => {
-    if (busy || value.length >= length) return;
-    const next = (value + digit).slice(0, length);
+    const curr = valueRef.current;
+    if (busy || curr.length >= length) return;
+    const next = (curr + digit).slice(0, length);
+    valueRef.current = next;
     onChange(next);
     if (autoSubmit && next.length === length) onSubmit?.(next);
   };
 
   const popDigit = () => {
-    if (busy || value.length === 0) return;
-    onChange(value.slice(0, -1));
+    const curr = valueRef.current;
+    if (busy || curr.length === 0) return;
+    const next = curr.slice(0, -1);
+    valueRef.current = next;
+    onChange(next);
   };
 
   const submit = () => {
-    if (busy || value.length !== length) return;
-    onSubmit?.(value);
+    const curr = valueRef.current;
+    if (busy || curr.length !== length) return;
+    onSubmit?.(curr);
   };
 
   useEffect(() => {
@@ -48,7 +56,7 @@ export default function PinPad({
       } else if (e.key === 'Backspace' || e.key === 'Delete') {
         e.preventDefault();
         popDigit();
-      } else if (e.key === 'Enter' && value.length === length) {
+      } else if (e.key === 'Enter' && valueRef.current.length === length) {
         if (e.target?.closest?.('form[method="dialog"], button.sheet-close, button.sheet-done, button.pinpad-eye')) return;
         e.preventDefault();
         submit();
@@ -61,7 +69,10 @@ export default function PinPad({
   const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9'];
 
   return (
-    <div className={compact ? 'pinpad compact' : 'pinpad'}>
+    <div
+      className={compact ? 'pinpad compact' : 'pinpad'}
+      {...(compact && { tabIndex: -1, 'data-dialog-autofocus': '' })}
+    >
       <div className="pinpad-top">
         {(meta || amount || title || subtitle) && (
           <div className="pinpad-head">

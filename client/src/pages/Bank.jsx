@@ -38,7 +38,7 @@ function Auth({ onToken }) {
             <li><Icon name="cash" /><span>6% simple-interest demo fixed deposits</span></li>
             <li><Icon name="shield" /><span>Email-verified UPI login &amp; multi-device sign-out</span></li>
           </ul>
-          <small className="bank-auth-disclaimer">Demo only — never enter real bank details or passwords.</small>
+          <small className="bank-auth-disclaimer">Test only — never enter real bank details or passwords.</small>
         </aside>
 
         <section className="bank-auth-card">

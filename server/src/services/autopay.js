@@ -19,7 +19,7 @@ async function runOne(id, now) {
       const reserved = await Mandate.findOneAndUpdate(
         { _id: id, status: 'active', nextRunAt: dueAt },
         { $set: { nextRunAt: nextMandateDate(now, current.dayOfMonth) } },
-        { session, new: true },
+        { session, returnDocument: 'after' },
       );
       if (!reserved) return;
 
@@ -65,7 +65,7 @@ async function runOne(id, now) {
       const reserved = await Mandate.findOneAndUpdate(
         { _id: id, status: 'active', nextRunAt: dueAt },
         { $set: { nextRunAt: nextMandateDate(new Date(), failedMandate.dayOfMonth) } },
-        { session, new: true },
+        { session, returnDocument: 'after' },
       );
       if (!reserved) return;
       const period = mandatePeriod(dueAt);
@@ -97,7 +97,7 @@ async function runScheduledOne(id, now) {
       if (!current) return;
       failedPayment = current;
       const reserved = await ScheduledPayment.findOneAndUpdate(
-        { _id: id, status: 'pending', runAt: current.runAt }, { $set: { status: 'completed' } }, { session, new: true },
+        { _id: id, status: 'pending', runAt: current.runAt }, { $set: { status: 'completed' } }, { session, returnDocument: 'after' },
       );
       if (!reserved) return;
       const payerProfile = await UpiProfile.findOne({ customer: current.payer }).session(session);
@@ -139,7 +139,7 @@ async function runScheduledOne(id, now) {
     await mongoose.connection.transaction(async (session) => {
       const updated = await ScheduledPayment.findOneAndUpdate(
         { _id: id, payer: failedPayment.payer, status: 'pending', runAt: failedPayment.runAt },
-        { $set: { status: 'failed', reason: failure.message } }, { session, new: true },
+        { $set: { status: 'failed', reason: failure.message } }, { session, returnDocument: 'after' },
       );
       if (!updated) return;
       const payer = await bankService.getCustomer(failedPayment.payer);

@@ -1,6 +1,6 @@
 # PaySphere
 
-> Demo UPI payment app and digital bank built with React, Vite, Express, MongoDB, and Redis. All banks, accounts, cards, billers, and money are fake — demo only.
+> Demo UPI payment app and digital bank built with React, Vite, Express, MongoDB, and Redis. All banks, accounts, cards, billers, and money are fake (test only).
 
 ## Overview
 

@@ -477,8 +477,8 @@ button.quiet svg {
   border-top: 1px solid rgb(255 255 255 / .14);
 }
 
-.bc-bottom>span {
-  min-width: 0;
+.bc-bottom>span:first-child {
+  flex: none;
 }
 
 .bc-bottom b {
@@ -492,6 +492,8 @@ button.quiet svg {
 }
 
 .bc-upi {
+  flex: 1;
+  min-width: 0;
   text-align: right;
 }
 
@@ -4811,6 +4813,10 @@ ul.statement li > b {
 }
 
 @media (max-width: 520px) {
+  .bc-dots-mid {
+    display: none;
+  }
+
   .card-actions button {
     flex-direction: column;
     gap: 4px;

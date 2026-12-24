@@ -25,6 +25,7 @@ import { computeInterBankSettlementMatrix } from '../services/switch/recovery.js
 import { getSimulatorState, isSimulatorEnabled, resetSimulator, setSimulatorState } from '../services/simulator.js';
 import { getBreakerSnapshot, resetBreakers } from '../services/switch/circuitBreaker.js';
 import { backgroundQueue } from '../services/jobQueue.js';
+import { getBankContainer, getUserContainer } from '../services/containers.js';
 import * as bankService from '../services/bankService.js';
 
 export const adminOps = Router();
@@ -236,7 +237,7 @@ adminOps.post('/disputes/:ticketId/resolve', allow('manager'), async (req, res) 
         ...(status !== 'UNDER_REVIEW' && { resolvedAt: clockNow() }),
       },
     },
-    { new: true },
+    { returnDocument: 'after' },
   );
   if (!updated) throw new HttpError(404, 'Open dispute ticket not found');
   await audit(req.user.id, 'dispute.resolve', 'dispute', ticketId, `Set dispute ${ticketId} to ${status}`, { status, resolutionNote });
@@ -321,7 +322,7 @@ adminOps.post('/adjustments/:id/approve', allow('manager'), async (req, res) => 
     const locked = await AdjustmentRequest.findOneAndUpdate(
       { _id: target._id, status: 'pending', requestedBy: { $ne: req.user.id } },
       { $set: { status: 'approved', decidedBy: req.user.id, decidedAt: clockNow(), decisionNote } },
-      { session, new: true },
+      { session, returnDocument: 'after' },
     );
     if (!locked) throw new HttpError(409, 'Adjustment request is no longer pending or requires a different approver');
 
@@ -364,7 +365,7 @@ adminOps.post('/adjustments/:id/reject', allow('manager'), async (req, res) => {
   const updated = await AdjustmentRequest.findOneAndUpdate(
     { _id: req.params.id, status: 'pending' },
     { $set: { status: 'rejected', decidedBy: req.user.id, decidedAt: clockNow(), decisionNote } },
-    { new: true },
+    { returnDocument: 'after' },
   );
   if (!updated) throw new HttpError(409, 'Adjustment request is no longer pending');
   await audit(
@@ -548,4 +549,23 @@ adminOps.post('/simulator/duplicate', allow('manager'), async (req, res) => {
     reversalEntries,
     safe,
   });
+});
+
+// ---------- DB-First User & Bank Containers (Redis-cached snapshots, durable DB logs) ----------
+adminOps.get('/containers/user', allow('employee', 'manager'), async (req, res) => {
+  const q = str(req.query.q, 'q');
+  if (q.length > 120) throw new HttpError(400, 'Query is too long');
+  const limit = Math.min(200, Math.max(1, Number(req.query.limit) || 50));
+  const container = await getUserContainer(q, { limit });
+  if (!container) throw new HttpError(404, 'User container not found');
+  res.json(container);
+});
+
+adminOps.get('/containers/bank/:bankCode', allow('employee', 'manager'), async (req, res) => {
+  const bankCode = str(req.params.bankCode, 'bankCode').toUpperCase();
+  const limit = Math.min(200, Math.max(1, Number(req.query.limit) || 50));
+  const txnId = typeof req.query.txnId === 'string' && req.query.txnId.trim() ? req.query.txnId.trim().slice(0, 64) : undefined;
+  const container = await getBankContainer(bankCode, { txnId, limit });
+  if (!container) throw new HttpError(404, 'Unknown bank code');
+  res.json(container);
 });

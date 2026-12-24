@@ -2,7 +2,7 @@
 
 A demo UPI payment app with its own demo bank, built as a student project.
 
-> **Demo only.** All banks, accounts, cards, billers and money are fake. PaySphere is not
+> **Test only.** All banks, accounts, cards, billers and money are fake. PaySphere is not
 > connected to NPCI, any real bank or any real UPI network. Do not enter real personal or bank details.
 
 ## Features

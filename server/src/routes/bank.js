@@ -8,6 +8,7 @@ import { parseDob, isAdult, BANKS, newCard, newAccountNumber, ifscFor, isValidPa
 import { issueOtp, verifyOtp } from '../services/otp.js';
 import { sendSecurityAlert } from '../services/email.js';
 import { newTxnId } from '../utils/paymentStates.js';
+import { invalidateUserContainer } from '../services/containers.js';
 import * as bankService from '../services/bankService.js';
 
 export const bank = Router();
@@ -57,6 +58,7 @@ bank.post('/accounts', allow('customer'), async (req, res) => {
     card: { number: card.number, expiry: card.expiry, cvvHash: await bcrypt.hash(card.cvv, 10) },
   });
   // CVV is shown only this once
+  await invalidateUserContainer(req.user.id);
   res.status(201).json({ id: a.id, accountNumber: a.accountNumber, ifsc: a.ifsc, accountType: a.accountType, card });
 });
 
@@ -133,6 +135,10 @@ bank.post('/email', allow('customer'), async (req, res) => {
       text: `The email on your PaySphere demo bank profile was changed to ${email} and all other sessions were signed out.\nIf you did not make this change, reset your access immediately. (Demo app)`,
     });
   }
+  await Promise.all([
+    invalidateUserContainer(req.user.id, { email: previousEmail }),
+    invalidateUserContainer(req.user.id, { email }),
+  ]);
   res.json({ email: customer.email, token: sign(customer.id, 'customer', customer.tokenVersion) });
 });
 
@@ -190,7 +196,7 @@ bank.post('/fds/:id/close', allow('customer'), async (req, res) => {
     const interestPaise = Math.floor(fd.principalPaise * fd.interestRateBps * fd.tenureMonths / (10_000 * 12));
     const closed = await FixedDeposit.findOneAndUpdate(
       { _id: fd.id, customer: req.user.id, status: 'active', maturityAt: { $lte: new Date() } },
-      { $set: { status: 'closed', interestPaise, closedAt: new Date() } }, { session, new: true },
+      { $set: { status: 'closed', interestPaise, closedAt: new Date() } }, { session, returnDocument: 'after' },
     );
     if (!closed) throw new HttpError(409, 'This FD was already closed');
     await bankService.credit({

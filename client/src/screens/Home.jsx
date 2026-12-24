@@ -2,7 +2,7 @@ import { memo, useMemo, useState } from 'react';
 import Icon from '../components/Icon.jsx';
 import Receipt from '../components/Receipt.jsx';
 import { rupees } from '../lib/ui.jsx';
-import { Rows } from './History.jsx';
+import { Rows } from '../components/TransactionRows.jsx';
 import MerchantList from './MerchantList.jsx';
 
 export const initialsOf = (name) => name.trim().split(/\s+/).map((w) => w[0]).slice(0, 2).join('').toUpperCase();
@@ -87,7 +87,7 @@ function Home({ token, logout, name, upiId, account, accounts = [], isMerchant =
           <div className="bc-bottom">
             <span>
               <small>Account</small>
-              <b className="bc-number">•••• •••• •••• {account.last4}</b>
+              <b className="bc-number"><span className="bc-dots-mid">•••• •••• </span>•••• {account.last4}</b>
             </span>
             <span className="bc-upi">
               <small>UPI ID</small>

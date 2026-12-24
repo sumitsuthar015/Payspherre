@@ -543,7 +543,7 @@ export function ReconcileSimTab({ token, role, logout }) {
       <section className="card admin-panel sim-panel">
         <div className="bar">
           <h2>DEMO SIMULATOR &amp; Test Clock</h2>
-          <span className="badge bad">{sim?.enabled ? 'Demo Only' : 'Disabled'}</span>
+          <span className="badge bad">{sim?.enabled ? 'Test Only' : 'Disabled'}</span>
         </div>
         <p className="muted">Staff-only test harness to simulate failures and fast-forward T+1 (person) / T+5 (merchant) reversal &amp; ₹100/day compensation deadlines. {role !== 'manager' && 'Manager login required to change toggles.'}</p>
 
@@ -647,6 +647,318 @@ export function ReconcileSimTab({ token, role, logout }) {
                 </div>
               )}
             </div>
+          </>
+        )}
+      </section>
+    </>
+  );
+}
+
+const BANK_CODES = ['SAHY', 'KONK', 'NILA'];
+
+export function ContainersTab({ token, logout }) {
+  const [mode, setMode] = useState('user'); // user | bank
+  const [query, setQuery] = useState('');
+  const [userData, setUserData] = useState(null);
+  const [userLogView, setUserLogView] = useState('payments'); // payments | events | refunds | disputes
+  const [bankCode, setBankCode] = useState('SAHY');
+  const [txnFilter, setTxnFilter] = useState('');
+  const [bankData, setBankData] = useState(null);
+  const [bankLogView, setBankLogView] = useState('journals'); // journals | ledger
+  const [error, run] = useRun(logout);
+
+  const searchUser = (e) => {
+    e?.preventDefault();
+    const q = query.trim();
+    if (!q) return;
+    run(async () => {
+      const res = await api(`/admin/containers/user?q=${encodeURIComponent(q)}&limit=50`, { token });
+      setUserData(res);
+      setUserLogView('payments');
+    });
+  };
+
+  const loadBank = useCallback((code = bankCode, txn = txnFilter) => run(async () => {
+    const params = new URLSearchParams({ limit: '50' });
+    if (txn.trim()) params.set('txnId', txn.trim());
+    const res = await api(`/admin/containers/bank/${encodeURIComponent(code)}?${params.toString()}`, { token });
+    setBankData(res);
+  }), [token, bankCode, txnFilter]);
+
+  useEffect(() => {
+    if (mode === 'bank' && !bankData) loadBank(bankCode, '');
+  }, [mode, bankData, bankCode, loadBank]);
+
+  return (
+    <>
+      <section className="card">
+        <div className="bar">
+          <div>
+            <h2>Containers Lookup</h2>
+            <p className="muted">DB-first user &amp; bank containers with short-TTL Redis snapshot caching.</p>
+          </div>
+          <div className="filter-pills">
+            <button type="button" className={mode === 'user' ? 'chip on' : 'chip'} onClick={() => setMode('user')}>User container</button>
+            <button type="button" className={mode === 'bank' ? 'chip on' : 'chip'} onClick={() => setMode('bank')}>Bank container</button>
+          </div>
+        </div>
+        {error && <p className="error">{error}</p>}
+
+        {mode === 'user' && (
+          <>
+            <form className="inline-search" onSubmit={searchUser}>
+              <input
+                placeholder="Email, 10-digit mobile, UPI ID, or User ID"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                required
+              />
+              <button type="submit" className="sm-btn">Search</button>
+            </form>
+
+            {userData && (
+              <div className="ops-detail">
+                <div className="bar">
+                  <div>
+                    <h3>{userData.profile.name}</h3>
+                    <small className="muted mono">{userData.profile.userId}</small>
+                  </div>
+                  <div className="row-actions">
+                    <span className="badge">Matched: {userData.matchedBy}</span>
+                    <span className={`badge ${userData.source === 'redis-cache+db' ? 'ok' : ''}`}>{userData.source}</span>
+                    {userData.indexHit && <span className="badge ok">Index hit</span>}
+                    <span className="badge">{userData.profile.isMerchant ? (userData.profile.merchantVerified ? 'Verified merchant' : 'Merchant') : 'Person'}</span>
+                  </div>
+                </div>
+
+                <dl className="acct-dl">
+                  <dt>Mobile</dt><dd>{userData.profile.mobile}</dd>
+                  <dt>Email</dt><dd>{userData.profile.email || '—'}</dd>
+                  <dt>UPI ID</dt><dd>{userData.profile.upiId || '—'}</dd>
+                  {userData.profile.isMerchant && <><dt>MCC</dt><dd>{userData.profile.mcc || '—'}</dd></>}
+                </dl>
+
+                <h3>Linked &amp; bank accounts ({userData.accounts.length})</h3>
+                <div className="table-wrap">
+                  <table>
+                    <thead><tr><th>Bank</th><th>Type</th><th>Last 4</th><th>IFSC</th><th>Status</th><th>UPI</th><th>Balance</th></tr></thead>
+                    <tbody>
+                      {userData.accounts.length === 0 ? (
+                        <tr><td colSpan={7} className="muted">No accounts</td></tr>
+                      ) : userData.accounts.map((a) => (
+                        <tr key={a.id}>
+                          <td>{a.bankName} ({a.bankCode})</td>
+                          <td>{a.accountType}</td>
+                          <td className="mono">•••• {a.last4}</td>
+                          <td className="mono">{a.ifsc}</td>
+                          <td><span className={`badge ${a.status === 'active' ? 'ok' : 'bad'}`}>{a.status}</span></td>
+                          <td>{a.linked ? 'Linked' : 'No'}</td>
+                          <td className="mono">{rupees(a.balancePaise)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+
+                <div className="filter-pills">
+                  {[
+                    ['payments', `Payments (${userData.logs.payments.length})`],
+                    ['events', `Events (${userData.logs.events.length})`],
+                    ['refunds', `Refunds (${userData.logs.refunds.length})`],
+                    ['disputes', `Disputes (${userData.logs.disputes.length})`],
+                  ].map(([id, label]) => (
+                    <button key={id} type="button" className={userLogView === id ? 'chip on' : 'chip'} onClick={() => setUserLogView(id)}>{label}</button>
+                  ))}
+                </div>
+
+                {userLogView === 'payments' && (
+                  <div className="table-wrap">
+                    <table>
+                      <thead><tr><th>Txn ID</th><th>Dir</th><th>Counterparty</th><th>Route</th><th>Amount</th><th>Refunded</th><th>State</th><th>When</th></tr></thead>
+                      <tbody>
+                        {userData.logs.payments.length === 0 ? (
+                          <tr><td colSpan={8} className="muted">No payments yet</td></tr>
+                        ) : userData.logs.payments.map((p) => (
+                          <tr key={p.txnId}>
+                            <td className="mono">{p.txnId}</td>
+                            <td>{p.direction}</td>
+                            <td>{p.counterparty}</td>
+                            <td className="mono">{p.remitterBankCode || '—'} → {p.beneficiaryBankCode || '—'}</td>
+                            <td className="mono">{rupees(p.amountPaise)}</td>
+                            <td className="mono">{p.refundedPaise ? rupees(p.refundedPaise) : '—'}</td>
+                            <td><span className={`badge ${p.status === 'success' ? 'ok' : p.status === 'failed' || p.escalated ? 'bad' : ''}`}>{p.state || p.status}</span></td>
+                            <td>{stamp(p.at)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+
+                {userLogView === 'events' && (
+                  <div className="table-wrap">
+                    <table>
+                      <thead><tr><th>Txn ID</th><th>Transition</th><th>Actor</th><th>Reason</th><th>When</th></tr></thead>
+                      <tbody>
+                        {userData.logs.events.length === 0 ? (
+                          <tr><td colSpan={5} className="muted">No state events</td></tr>
+                        ) : userData.logs.events.map((ev, i) => (
+                          <tr key={`${ev.txnId}-${ev.toState}-${i}`}>
+                            <td className="mono">{ev.txnId}</td>
+                            <td className="mono">{ev.fromState || 'START'} → {ev.toState}</td>
+                            <td>{ev.actorType}</td>
+                            <td>{ev.reason || '—'}</td>
+                            <td>{stamp(ev.at)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+
+                {userLogView === 'refunds' && (
+                  <div className="table-wrap">
+                    <table>
+                      <thead><tr><th>Refund ID</th><th>Txn ID</th><th>Role</th><th>Amount</th><th>Journal</th><th>Status</th><th>When</th></tr></thead>
+                      <tbody>
+                        {userData.logs.refunds.length === 0 ? (
+                          <tr><td colSpan={7} className="muted">No refunds</td></tr>
+                        ) : userData.logs.refunds.map((r) => (
+                          <tr key={r.refundId}>
+                            <td className="mono">{r.refundId}</td>
+                            <td className="mono">{r.txnId}</td>
+                            <td>{r.role}</td>
+                            <td className="mono">{rupees(r.amountPaise)}</td>
+                            <td className="mono">{r.journalId}</td>
+                            <td><span className="badge ok">{r.status}</span></td>
+                            <td>{stamp(r.at)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+
+                {userLogView === 'disputes' && (
+                  <div className="table-wrap">
+                    <table>
+                      <thead><tr><th>Ticket</th><th>Txn ID</th><th>Type</th><th>Status</th><th>Amount</th><th>Return Txn</th><th>When</th></tr></thead>
+                      <tbody>
+                        {userData.logs.disputes.length === 0 ? (
+                          <tr><td colSpan={7} className="muted">No disputes</td></tr>
+                        ) : userData.logs.disputes.map((d) => (
+                          <tr key={d.ticketId}>
+                            <td className="mono">{d.ticketId}</td>
+                            <td className="mono">{d.txnId}</td>
+                            <td>{d.type}</td>
+                            <td><span className="badge">{d.status}</span></td>
+                            <td className="mono">{rupees(d.amountPaise)}</td>
+                            <td className="mono">{d.returnTxnId || '—'}</td>
+                            <td>{stamp(d.at)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            )}
+          </>
+        )}
+
+        {mode === 'bank' && (
+          <>
+            <div className="filter-pills">
+              {BANK_CODES.map((code) => (
+                <button
+                  key={code}
+                  type="button"
+                  className={bankCode === code ? 'chip on' : 'chip'}
+                  onClick={() => { setBankCode(code); loadBank(code, txnFilter); }}
+                >
+                  {code}
+                </button>
+              ))}
+            </div>
+            <form className="inline-search" onSubmit={(e) => { e.preventDefault(); loadBank(bankCode, txnFilter); }}>
+              <input
+                placeholder="Optional Txn ID filter (exact)"
+                value={txnFilter}
+                onChange={(e) => setTxnFilter(e.target.value)}
+              />
+              <button type="submit" className="sm-btn">Load {bankCode}</button>
+            </form>
+
+            {bankData && (
+              <div className="ops-detail">
+                <div className="bar">
+                  <h3>{bankData.bankName} ({bankData.bankCode})</h3>
+                  <span className={`badge ${bankData.summary.balanced ? 'ok' : 'bad'}`}>
+                    {bankData.summary.balanced ? 'Ledger Balanced' : 'IMBALANCE'}
+                  </span>
+                </div>
+
+                <div className="stat-row">
+                  <div className="stat"><small>Accounts (active / frozen)</small><b>{bankData.summary.accountCount} ({bankData.summary.activeAccounts} / {bankData.summary.frozenAccounts})</b></div>
+                  <div className="stat"><small>Total balance</small><b>{rupees(bankData.summary.totalBalancePaise)}</b></div>
+                  <div className="stat"><small>Debits / Credits</small><b>{rupees(bankData.summary.debitTotalPaise)} / {rupees(bankData.summary.creditTotalPaise)}</b></div>
+                </div>
+
+                <div className="filter-pills">
+                  <button type="button" className={bankLogView === 'journals' ? 'chip on' : 'chip'} onClick={() => setBankLogView('journals')}>
+                    Journals ({bankData.logs.journals.length})
+                  </button>
+                  <button type="button" className={bankLogView === 'ledger' ? 'chip on' : 'chip'} onClick={() => setBankLogView('ledger')}>
+                    Account ledger ({bankData.logs.ledger.length})
+                  </button>
+                </div>
+
+                {bankLogView === 'journals' && (
+                  <div className="table-wrap">
+                    <table>
+                      <thead><tr><th>Journal ID</th><th>Txn ID</th><th>Purpose</th><th>Note</th><th>Lines</th><th>When</th></tr></thead>
+                      <tbody>
+                        {bankData.logs.journals.length === 0 ? (
+                          <tr><td colSpan={6} className="muted">No journal entries found</td></tr>
+                        ) : bankData.logs.journals.map((j) => (
+                          <tr key={j.journalId}>
+                            <td className="mono">{j.journalId}</td>
+                            <td className="mono">{j.txnId}</td>
+                            <td><span className="badge">{j.purpose}</span></td>
+                            <td>{j.note || '—'}</td>
+                            <td className="mono">{j.lines.map((l) => `${l.side[0].toUpperCase()}:${l.accountKind === 'system' ? l.systemCode : 'ACCT'} ${rupees(l.amountPaise)}`).join(' | ')}</td>
+                            <td>{stamp(j.at)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+
+                {bankLogView === 'ledger' && (
+                  <div className="table-wrap">
+                    <table>
+                      <thead><tr><th>Txn ID</th><th>Journal ID</th><th>Type</th><th>Amount</th><th>Balance After</th><th>Note</th><th>When</th></tr></thead>
+                      <tbody>
+                        {bankData.logs.ledger.length === 0 ? (
+                          <tr><td colSpan={7} className="muted">No ledger rows found</td></tr>
+                        ) : bankData.logs.ledger.map((l, i) => (
+                          <tr key={`${l.journalId || l.txnId}-${i}`}>
+                            <td className="mono">{l.txnId || '—'}</td>
+                            <td className="mono">{l.journalId || '—'}</td>
+                            <td><span className={`badge ${l.type === 'credit' ? 'ok' : ''}`}>{l.type}</span></td>
+                            <td className="mono">{rupees(l.amountPaise)}</td>
+                            <td className="mono">{rupees(l.balanceAfterPaise)}</td>
+                            <td>{l.note}</td>
+                            <td>{stamp(l.at)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            )}
           </>
         )}
       </section>

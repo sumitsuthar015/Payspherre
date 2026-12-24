@@ -244,7 +244,7 @@ more.post('/requests/:id/respond', allow('upi'), async (req, res) => {
   const requesterName = nameById.get(String(request.from));
 
   if (action === 'decline') {
-    const updated = await MoneyRequest.findOneAndUpdate({ _id: request.id, to: req.user.id, status: 'pending' }, { status: 'declined' }, { new: true });
+    const updated = await MoneyRequest.findOneAndUpdate({ _id: request.id, to: req.user.id, status: 'pending' }, { status: 'declined' }, { returnDocument: 'after' });
     if (!updated) throw new HttpError(409, 'This request was already answered');
     await Notification.create({ user: request.from, actor: req.user.id, type: 'request_update', title: 'Request declined', body: `${actorName} declined your request`, request: request.id });
     return res.json({ status: 'declined' });
@@ -262,7 +262,7 @@ more.post('/requests/:id/respond', allow('upi'), async (req, res) => {
   let payment;
   await mongoose.connection.transaction(async (session) => {
     const locked = await MoneyRequest.findOneAndUpdate(
-      { _id: request.id, to: req.user.id, status: 'pending' }, { status: 'accepted' }, { session, new: true });
+      { _id: request.id, to: req.user.id, status: 'pending' }, { status: 'accepted' }, { session, returnDocument: 'after' });
     if (!locked) throw new HttpError(409, 'This request was already answered');
     await assertDailyLimit(req.user.id, request.amountPaise, session);
     const { journal } = await bankService.transfer({

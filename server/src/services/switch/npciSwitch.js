@@ -362,7 +362,7 @@ export async function handleReqPay(reqEnv) {
           $or: [{ expiresAt: null }, { expiresAt: { $exists: false } }, { expiresAt: { $gt: current } }],
         },
         { $set: { status: 'USED', usedAt: current, usedByTxnId: txnId } },
-        { new: true },
+        { returnDocument: 'after' },
       );
       if (!claimed) {
         const failed = await recordPreDebitFailure({
@@ -823,7 +823,7 @@ export async function reconcileOne(paymentId, { currentTime = clockNow() } = {})
       $or: [{ lockedUntil: { $exists: false } }, { lockedUntil: null }, { lockedUntil: { $lt: new Date() } }],
     },
     { $set: { lockedUntil: lockUntil } },
-    { new: true },
+    { returnDocument: 'after' },
   );
   if (!claimed) return { action: 'skipped', compensationPaise: 0, escalated: false };
 

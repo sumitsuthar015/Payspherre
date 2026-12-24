@@ -114,7 +114,7 @@ export async function transitionPayment({
         ...(reason !== undefined && { reason }),
       },
     },
-    { new: true, ...(session && { session }) },
+    { returnDocument: 'after', ...(session && { session }) },
   );
   if (!updated) {
     const err = new Error(`Payment ${txnId} could not transition ${fromState} -> ${toState}`);

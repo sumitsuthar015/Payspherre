@@ -10,6 +10,7 @@ import { now as clockNow } from '../utils/clock.js';
 import { checkPin } from './pay.js';
 import * as bankService from '../services/bankService.js';
 import { initiateReturnOrRefund } from '../services/psp/payerPsp.js';
+import { invalidateUserContainer, verifyRefundAgainstLogs } from '../services/containers.js';
 
 export const safety = Router();
 
@@ -42,7 +43,7 @@ safety.post('/block', allow('upi'), async (req, res) => {
   const row = await BlockedPayee.findOneAndUpdate(
     { owner: req.user.id, blockedCustomer: profile.customer },
     { $set: { upiId: profile.upiId, reason } },
-    { upsert: true, new: true },
+    { upsert: true, returnDocument: 'after' },
   );
   res.status(201).json({ id: row.id, upiId: row.upiId, reason: row.reason });
 });
@@ -196,7 +197,7 @@ safety.post('/disputes/:ticketId/consent', allow('upi'), async (req, res) => {
     const updated = await Dispute.findOneAndUpdate(
       { _id: doc._id, status: 'AWAITING_CONSENT' },
       { $set: { recipientConsent: 'DECLINED', status: 'REJECTED', resolvedAt: clockNow(), resolutionNote: 'Recipient declined return' } },
-      { new: true },
+      { returnDocument: 'after' },
     );
     if (!updated) throw new HttpError(409, 'Already answered');
     await Notification.create({
@@ -219,7 +220,7 @@ safety.post('/disputes/:ticketId/consent', allow('upi'), async (req, res) => {
   const claimed = await Dispute.findOneAndUpdate(
     { _id: doc._id, status: 'AWAITING_CONSENT' },
     { $set: { status: 'UNDER_REVIEW' } },
-    { new: true },
+    { returnDocument: 'after' },
   );
   if (!claimed) throw new HttpError(409, 'Already answered');
 
@@ -230,7 +231,7 @@ safety.post('/disputes/:ticketId/consent', allow('upi'), async (req, res) => {
       $expr: { $lte: [{ $add: [{ $ifNull: ['$refundedPaise', 0] }, doc.amountPaise] }, '$amountPaise'] },
     },
     { $inc: { refundedPaise: doc.amountPaise } },
-    { new: true },
+    { returnDocument: 'after' },
   );
   if (!reserved) {
     await Dispute.updateOne({ _id: doc._id, status: 'UNDER_REVIEW' }, { $set: { status: 'AWAITING_CONSENT' } });
@@ -273,7 +274,7 @@ safety.post('/disputes/:ticketId/consent', allow('upi'), async (req, res) => {
   const updatedDispute = await Dispute.findOneAndUpdate(
     { _id: doc._id, status: 'UNDER_REVIEW' },
     { $set: { recipientConsent: 'APPROVED', status: 'RETURNED', returnTxnId, resolvedAt: clockNow(), resolutionNote: 'Returned with recipient consent' } },
-    { new: true },
+    { returnDocument: 'after' },
   );
   await Notification.create({
     user: doc.raisedBy,
@@ -349,6 +350,17 @@ safety.post('/payments/:txnId/refund', allow('upi'), async (req, res) => {
   }
   if (!payment.payerAccount) throw new HttpError(409, 'Customer account unavailable for refund');
 
+  // Cross-check BOTH the durable User log (Payment + PaymentEvent + Refund history)
+  // AND the Bank log (JournalEntry debit/credit/reversal legs) before moving money
+  const logVerification = await verifyRefundAgainstLogs({
+    payment,
+    merchantId: req.user.id,
+    amountPaise,
+  });
+  if (!logVerification.ok) {
+    throw new HttpError(409, logVerification.reason || 'Refund log verification failed');
+  }
+
   const profile = await UpiProfile.findOne({ customer: req.user.id }).select('links.account').lean();
   const merchantAccountId = str(req.body.accountId || String(payment.payeeAccount || profile?.links[0]?.account || ''), 'accountId');
   const refundId = makeRefundId();
@@ -362,7 +374,7 @@ safety.post('/payments/:txnId/refund', allow('upi'), async (req, res) => {
       $expr: { $lte: [{ $add: [{ $ifNull: ['$refundedPaise', 0] }, amountPaise] }, '$amountPaise'] },
     },
     { $inc: { refundedPaise: amountPaise } },
-    { new: true },
+    { returnDocument: 'after' },
   );
   if (!reserved) throw new HttpError(409, 'Refund exceeds remaining refundable amount');
   const remainingAfter = reserved.amountPaise - (reserved.refundedPaise || 0);
@@ -433,6 +445,11 @@ safety.post('/payments/:txnId/refund', allow('upi'), async (req, res) => {
     throw e;
   }
 
+  await Promise.all([
+    invalidateUserContainer(req.user.id),
+    invalidateUserContainer(payment.payer),
+  ]);
+
   res.status(201).json({
     refundId: created.refundId,
     txnId: created.txnId,
@@ -442,5 +459,13 @@ safety.post('/payments/:txnId/refund', allow('upi'), async (req, res) => {
     toBankCode: switchResult.toBankCode,
     reason: created.reason,
     status: created.status,
+    logVerification: {
+      source: logVerification.source,
+      userLogOk: logVerification.checks.userLogOk,
+      bankLogOk: logVerification.checks.bankLogOk,
+      debitLegVerified: logVerification.checks.debitLegVerified,
+      creditLegVerified: logVerification.checks.creditLegVerified,
+      bankCodes: logVerification.bankCodes,
+    },
   });
 });

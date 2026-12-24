@@ -44,7 +44,7 @@ export async function freezeAccount(customerId, accountId) {
   const account = await Account.findOneAndUpdate(
     { _id: accountId, customer: customerId, status: 'active' },
     { $set: { status: 'frozen' } },
-    { new: true },
+    { returnDocument: 'after' },
   );
   if (!account) throw new HttpError(409, 'Account is not active or already frozen');
   return summary(account);
@@ -64,7 +64,7 @@ export async function debit({
   const from = await Account.findOneAndUpdate(
     filter,
     { $inc: { balancePaise: -amountPaise } },
-    { session, new: true },
+    { session, returnDocument: 'after' },
   );
   if (!from) throw new HttpError(409, 'Insufficient balance or account unavailable');
   const journal = await postJournal({
@@ -106,7 +106,7 @@ export async function credit({
   const to = await Account.findOneAndUpdate(
     { _id: toId, status: 'active' },
     { $inc: { balancePaise: amountPaise } },
-    { session, new: true },
+    { session, returnDocument: 'after' },
   );
   if (!to) throw new HttpError(409, 'Account is not active');
   const journal = await postJournal({
@@ -152,13 +152,13 @@ export async function transfer({
   const from = await Account.findOneAndUpdate(
     filter,
     { $inc: { balancePaise: -amountPaise } },
-    { session, new: true },
+    { session, returnDocument: 'after' },
   );
   if (!from) throw new HttpError(409, 'Insufficient balance or account unavailable');
   const to = await Account.findOneAndUpdate(
     { _id: toId, status: 'active' },
     { $inc: { balancePaise: amountPaise } },
-    { session, new: true },
+    { session, returnDocument: 'after' },
   );
   if (!to) throw new HttpError(409, "Receiver's account is not active");
   const journal = await postJournal({

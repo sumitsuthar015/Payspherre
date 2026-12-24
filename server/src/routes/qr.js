@@ -157,7 +157,7 @@ qr.post('/qr/:tr/revoke', allow('upi'), async (req, res) => {
   const doc = await QrCode.findOneAndUpdate(
     { tr, payee: req.user.id, status: 'ACTIVE' },
     { $set: { status: 'REVOKED' } },
-    { new: true },
+    { returnDocument: 'after' },
   );
   if (!doc) throw new HttpError(404, 'Active QR code not found');
   res.json({ tr: doc.tr, status: doc.status });

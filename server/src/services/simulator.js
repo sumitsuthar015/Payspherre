@@ -2,7 +2,7 @@ import { BANKS } from '../utils/lib.js';
 
 const VALID_BANK_CODES = new Set(BANKS.map((b) => b.code));
 
-// Demo-only failure simulator state. Disabled cleanly when ENABLE_SIMULATOR=false.
+// Test-only failure injector state. Disabled cleanly when ENABLE_SIMULATOR=false.
 const DEFAULT_STATE = Object.freeze({
   failAfterDebit: false,
   delayCredit: false,

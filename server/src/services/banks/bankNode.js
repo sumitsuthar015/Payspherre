@@ -99,7 +99,7 @@ export function createBankNode(bankCode) {
         const from = await Account.findOneAndUpdate(
           { _id: accountId, customer: customerId, bankCode: code, status: 'active', balancePaise: { $gte: amountPaise } },
           { $inc: { balancePaise: -amountPaise } },
-          { session, new: true },
+          { session, returnDocument: 'after' },
         );
         if (!from) {
           const err = new Error('Insufficient balance or account unavailable');
@@ -190,7 +190,7 @@ export function createBankNode(bankCode) {
         const to = await Account.findOneAndUpdate(
           { _id: accountId, bankCode: code, status: 'active' },
           { $inc: { balancePaise: amountPaise } },
-          { session, new: true },
+          { session, returnDocument: 'after' },
         );
         if (!to) {
           const err = new Error('Account is not active');
@@ -300,7 +300,7 @@ export function createBankNode(bankCode) {
         const to = await Account.findOneAndUpdate(
           { _id: accountId, bankCode: code, status: 'active' },
           { $inc: { balancePaise: amountPaise } },
-          { session, new: true },
+          { session, returnDocument: 'after' },
         );
         if (!to) throw new Error('Payer account unavailable for reversal');
         const journal = await postJournal({
@@ -363,7 +363,7 @@ export function createBankNode(bankCode) {
         const to = await Account.findOneAndUpdate(
           { _id: accountId, bankCode: code },
           { $inc: { balancePaise: amountPaise } },
-          { session, new: true },
+          { session, returnDocument: 'after' },
         );
         if (!to) throw new Error('Payer account unavailable for compensation');
         const journal = await postJournal({
@@ -465,7 +465,7 @@ export function createBankNode(bankCode) {
         const from = await Account.findOneAndUpdate(
           { _id: accountId, customer: customerId, bankCode: code, status: 'active', balancePaise: { $gte: amountPaise } },
           { $inc: { balancePaise: -amountPaise } },
-          { session, new: true },
+          { session, returnDocument: 'after' },
         );
         if (!from) {
           const err = new Error('Insufficient balance or account unavailable');
@@ -542,7 +542,7 @@ export function createBankNode(bankCode) {
         const to = await Account.findOneAndUpdate(
           { _id: accountId, bankCode: code, status: 'active' },
           { $inc: { balancePaise: amountPaise } },
-          { session, new: true },
+          { session, returnDocument: 'after' },
         );
         if (!to) {
           const err = new Error('Recipient account is not active');

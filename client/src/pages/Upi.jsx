@@ -2,7 +2,6 @@ import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react'
 import { API, api, rupees, useRun, formData } from '../lib/ui.jsx';
 import '../styles/upi.css';
 import Home, { initialsOf } from '../screens/Home.jsx';
-import History from '../screens/History.jsx';
 import Icon from '../components/Icon.jsx';
 import Sheet from '../components/Sheet.jsx';
 import PinPad from '../components/PinPad.jsx';
@@ -27,6 +26,7 @@ const Scan = lazy(() => import('../screens/Scan.jsx'));
 const Profile = lazy(() => import('../screens/Profile.jsx'));
 const Money = lazy(() => import('../screens/Money.jsx'));
 const MyQr = lazy(() => import('../screens/MyQr.jsx'));
+const History = lazy(() => import('../screens/History.jsx'));
 
 const ScreenFallback = () => (
   <div className="body"><div className="skeleton" aria-label="Loading"><i /><i /></div></div>

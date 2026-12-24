@@ -12,6 +12,7 @@ import { nextMandateDate } from '../utils/schedule.js';
 import { issueOtp, verifyOtp, otpDeliveryReady, reserveOtpSlot, releaseOtpSlot } from '../services/otp.js';
 import { sendSecurityAlert } from '../services/email.js';
 import { memoizeTtl } from '../utils/cache.js';
+import { invalidateUserContainer } from '../services/containers.js';
 
 export const upi = Router();
 const MAX_MANDATES_PER_USER = 20;
@@ -167,6 +168,7 @@ upi.post('/link', allow('upi'), async (req, res) => {
   if (link) link.pinHash = pinHash;
   else profile.links.push({ account: accountId, pinHash });
   await profile.save();
+  await invalidateUserContainer(req.user.id);
   res.json({ upiId: profile.upiId });
 });
 
@@ -280,5 +282,6 @@ upi.post('/primary', allow('upi'), async (req, res) => {
   if (!chosen) throw new HttpError(404, 'Account is not linked');
   profile.links = [chosen, ...profile.links.filter((l) => String(l.account) !== accountId)];
   await profile.save();
+  await invalidateUserContainer(req.user.id);
   res.json({ ok: true });
 });

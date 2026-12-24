@@ -118,7 +118,7 @@ pay.post('/scheduled-payments/:id/cancel', allow('upi'), async (req, res) => {
   const scheduled = await ScheduledPayment.findOneAndUpdate(
     { _id: req.params.id, payer: req.user.id, status: 'pending', runAt: { $gt: new Date() } },
     { $set: { status: 'cancelled' } },
-    { new: true },
+    { returnDocument: 'after' },
   );
   if (!scheduled) throw new HttpError(409, 'This payment is no longer pending');
   res.json({ status: scheduled.status });

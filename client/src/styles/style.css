@@ -653,7 +653,7 @@ main.bank-wide { max-width: 1180px; padding: 24px 20px 56px; display: flex; flex
 
 .bank-tabs {
   display: flex;
-  gap: 6px;
+  gap: 2px;
   overflow-x: auto;
   border-bottom: 1px solid var(--border);
   padding-bottom: 0;
@@ -666,10 +666,13 @@ main.bank-wide { max-width: 1180px; padding: 24px 20px 56px; display: flex; flex
   border: 0;
   border-bottom: 2px solid transparent;
   border-radius: 0;
-  padding: 10px 14px;
-  font-size: .9rem;
+  padding: 10px 11px;
+  font-size: .84rem;
   font-weight: 600;
   white-space: nowrap;
+}
+@media (min-width: 900px) {
+  .bank-tabs { flex-wrap: wrap; overflow-x: visible; }
 }
 .bank-tabs button:hover:not(:disabled) { color: var(--text); background: transparent; }
 .bank-tabs button.on { color: var(--primary-ink); border-bottom-color: var(--primary); }
@@ -799,6 +802,22 @@ main.bank-wide { max-width: 1180px; padding: 24px 20px 56px; display: flex; flex
 .inline-search { display: flex; gap: 10px; align-items: center; }
 .inline-search input { flex: 1; }
 .filter-pills { display: flex; flex-wrap: wrap; gap: 8px; }
+.filter-pills button.chip {
+  padding: 6px 13px;
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border-strong);
+  font-size: .82rem;
+  font-weight: 600;
+}
+.filter-pills button.chip:hover:not(:disabled) { background: var(--surface-2); }
+.filter-pills button.chip.on {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: var(--primary-text);
+}
+.filter-pills button.chip.on:hover:not(:disabled) { background: var(--primary-hover); }
 .ops-detail {
   display: flex;
   flex-direction: column;

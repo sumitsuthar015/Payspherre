@@ -6,6 +6,7 @@ import { sign, allow, str, HttpError } from '../middleware/auth.js';
 import { loginLimit } from '../middleware/rateLimit.js';
 import { isValidPaise, parseDob, isAdult } from '../utils/lib.js';
 import { invalidateCache } from '../utils/cache.js';
+import { invalidateUserContainer } from '../services/containers.js';
 import * as bankService from '../services/bankService.js';
 
 export const admin = Router();
@@ -99,6 +100,7 @@ admin.post('/customers/:id/update', allow('manager'), async (req, res) => {
   const merchantCategory = typeof req.body.merchantCategory === 'string' ? req.body.merchantCategory.trim().slice(0, 40) : '';
   const merchantDescription = typeof req.body.merchantDescription === 'string' ? req.body.merchantDescription.trim().slice(0, 120) : '';
 
+  const updatedIds = { before: null, after: null };
   await mongoose.connection.transaction(async (session) => {
     const customer = await Customer.findById(req.params.id).session(session);
     if (!customer) throw new HttpError(404, 'Customer not found');
@@ -138,9 +140,15 @@ admin.post('/customers/:id/update', allow('manager'), async (req, res) => {
       merchantCategory: customer.merchantCategory || '',
       merchantDescription: customer.merchantDescription || '',
     };
+    updatedIds.before = before;
+    updatedIds.after = after;
     await audit(req.user.id, 'customer.update', 'customer', customer.id, `Updated customer ${customer.name}`, { before, after }, session);
   });
   invalidateCache('merchants');
+  await Promise.all([
+    invalidateUserContainer(req.params.id, { email: updatedIds.before?.email, mobile: updatedIds.before?.mobile }),
+    invalidateUserContainer(req.params.id, { email: updatedIds.after?.email, mobile: updatedIds.after?.mobile }),
+  ]);
   res.json({ ok: true });
 });
 
@@ -219,7 +227,7 @@ admin.post('/deposits/:id/approve', allow('manager'), async (req, res) => {
     const d = await DepositRequest.findOneAndUpdate(
       { _id: req.params.id, status: 'pending' },
       { status: 'approved', decidedBy: req.user.id },
-      { session, new: true });
+      { session, returnDocument: 'after' });
     if (!d) throw new HttpError(409, 'Request is not pending');
     const { account: a, journal } = await bankService.credit({
       toId: d.account,
@@ -238,7 +246,7 @@ admin.post('/deposits/:id/reject', allow('manager'), async (req, res) => {
   let d;
   await mongoose.connection.transaction(async (session) => {
     d = await DepositRequest.findOneAndUpdate(
-      { _id: req.params.id, status: 'pending' }, { status: 'rejected', decidedBy: req.user.id }, { session, new: true });
+      { _id: req.params.id, status: 'pending' }, { status: 'rejected', decidedBy: req.user.id }, { session, returnDocument: 'after' });
     if (!d) throw new HttpError(409, 'Request is not pending');
     await audit(req.user.id, 'deposit.reject', 'deposit', d.id, `Rejected deposit of ${d.amountPaise} paise`, { account: d.account, amountPaise: d.amountPaise }, session);
   });
@@ -248,13 +256,16 @@ admin.post('/deposits/:id/reject', allow('manager'), async (req, res) => {
 admin.post('/accounts/:id/status', allow('manager'), async (req, res) => {
   const status = str(req.body.status, 'status');
   if (!['active', 'frozen'].includes(status)) throw new HttpError(400, 'Invalid status');
+  let ownerId = null;
   await mongoose.connection.transaction(async (session) => {
     const a = await Account.findById(req.params.id).session(session);
     if (!a) throw new HttpError(404, 'Account not found');
     const previous = a.status;
     a.status = status;
+    ownerId = String(a.customer);
     await a.save({ session });
     await audit(req.user.id, 'account.status', 'account', a.id, `Changed account status to ${status}`, { previous, status }, session);
   });
+  await invalidateUserContainer(ownerId);
   res.json({ ok: true });
 });

@@ -330,7 +330,7 @@ function Accounts({ token, onToken, logout }) {
                 </section>
               )}
 
-              <section className="card">
+              <section className="card overview-fd-card">
                 <div className="section-head tight">
                   <h2>Fixed deposits</h2>
                   <button type="button" className="quiet-link" onClick={() => setTab('fds')}>View all →</button>

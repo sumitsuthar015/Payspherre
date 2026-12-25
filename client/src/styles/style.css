@@ -848,6 +848,7 @@ main.bank-wide > * { min-width: 0; max-width: 100%; }
 
 .bank-overview-grid { display: grid; grid-template-columns: 1fr; gap: 20px; align-items: start; }
 .bank-col { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.overview-fd-card { order: -1; }
 .bank-col .card, .bank-account-card { margin: 0; }
 
 .section-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }

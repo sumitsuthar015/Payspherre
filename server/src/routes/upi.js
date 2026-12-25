@@ -167,7 +167,9 @@ upi.post('/link', allow('upi'), async (req, res) => {
   const customer = await bankService.getCustomer(req.user.id);
   const profile = (await UpiProfile.findOne({ customer: req.user.id })) ?? new UpiProfile({
     customer: req.user.id,
-    upiId: makeUpiId(customer.name.split(' ')[0], customer.mobile.slice(-4) + randomInt(10, 100)),
+    // Keep generated IDs unique even when many customers share a first name
+    // and the same last four mobile digits.
+    upiId: makeUpiId(customer.name.split(' ')[0], customer.mobile.slice(-4) + randomInt(100_000, 1_000_000)),
   });
   const pinHash = await bcrypt.hash(pin, 10);
   const link = profile.links.find((l) => String(l.account) === accountId);

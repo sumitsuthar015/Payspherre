@@ -101,7 +101,7 @@ test('API payment debits and credits accounts in a database transaction', { skip
     const linked = await request(base, '/upi/link', { token: verified.data.token, body: {
       accountId: account.id, last6: account.card.number.slice(-6), expiry: account.card.expiry, pin: '123456',
     } });
-    assert.equal(linked.status, 200);
+    assert.equal(linked.status, 200, `UPI link failed: ${JSON.stringify(linked.data)}`);
     return { token: verified.data.token, upiId: linked.data.upiId };
   };
   const senderUpi = await loginUpi(sender.email, sender.account);

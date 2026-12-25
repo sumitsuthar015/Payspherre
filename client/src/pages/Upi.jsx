@@ -5,6 +5,7 @@ import Home, { initialsOf } from '../screens/Home.jsx';
 import Icon from '../components/Icon.jsx';
 import Sheet from '../components/Sheet.jsx';
 import PinPad from '../components/PinPad.jsx';
+import BalanceScreen from '../components/BalanceScreen.jsx';
 import { useSettings } from '../lib/settings.jsx';
 import { Sidebar, Logo } from '../components/Shell.jsx';
 import { useRipple } from '../lib/useRipple.js';
@@ -12,6 +13,7 @@ import LockScreen from '../screens/LockScreen.jsx';
 import SetAppPin from '../screens/SetAppPin.jsx';
 import { useAutoLock } from '../lib/useAutoLock.js';
 import { reconcileUpiWithBank } from '../lib/session.js';
+import { withViewTransition } from '../lib/transitions.js';
 
 // Lazy-load secondary screens (keeps jsqr, qrcode, bills, chat, rewards, etc. out of the initial /upi bundle)
 const Pay = lazy(() => import('../screens/Pay.jsx'));
@@ -27,6 +29,7 @@ const Profile = lazy(() => import('../screens/Profile.jsx'));
 const Money = lazy(() => import('../screens/Money.jsx'));
 const MyQr = lazy(() => import('../screens/MyQr.jsx'));
 const History = lazy(() => import('../screens/History.jsx'));
+const MerchantHub = lazy(() => import('../screens/MerchantHub.jsx'));
 
 const ScreenFallback = () => (
   <div className="body"><div className="skeleton" aria-label="Loading"><i /><i /></div></div>
@@ -177,7 +180,6 @@ function App({ token, logout, signOut, lockApp, pinOn, onPinSet, onPinRemoved, n
   const [people, setPeople] = useState(cached?.people ?? []);
   const [notifications, setNotifications] = useState(cached?.notifications ?? []);
   const [merchants, setMerchants] = useState(cached?.merchants ?? []);
-  const [person, setPerson] = useState(null);
   const [chatWith, setChatWith] = useState(null);
   const [transfer, setTransfer] = useState(null);
   const [statementFor, setStatementFor] = useState(null);
@@ -187,7 +189,9 @@ function App({ token, logout, signOut, lockApp, pinOn, onPinSet, onPinRemoved, n
   const [scanning, setScanning] = useState(false);
   const [scanned, setScanned] = useState(null);
   const [money, setMoney] = useState(null);
+  const [requestTarget, setRequestTarget] = useState(null);
   const [qrOpen, setQrOpen] = useState(false);
+  const [merchantOpen, setMerchantOpen] = useState(false);
   const [pendingBanner, setPendingBanner] = useState(null);
   const [checkingPending, setCheckingPending] = useState(false);
   const [liveAlert, setLiveAlert] = useState(null);
@@ -347,7 +351,7 @@ function App({ token, logout, signOut, lockApp, pinOn, onPinSet, onPinRemoved, n
   const [section, setSection] = useState(null); // which part of Profile the sidebar asked for
   const resetViews = () => {
     setMoney(null); setTransfer(null); setChatWith(null); setBill(null);
-    setBillsOpen(false); setSending(false); setScanning(false); setPaying(false); setPerson(null); setLinking(false);
+    setBillsOpen(false); setSending(false); setScanning(false); setPaying(false); setPerson(null); setLinking(false); setMerchantOpen(false);
   };
   const openProfile = () => { setSection('settings'); setTab('profile'); resetViews(); loadIfStale(); };
   // Sidebar / dock navigation by page name
@@ -378,20 +382,71 @@ function App({ token, logout, signOut, lockApp, pinOn, onPinSet, onPinRemoved, n
       done={async () => { await load(); setLinking(false); }} /></>;
   }
 
-  if (money) return <><Brand initials={initials} notifications={notifications} onNotifications={readNotifications} onProfile={openProfile} /><Suspense fallback={<ScreenFallback />}><Money token={token} people={people} accounts={linked} logout={logout} initialView={money} close={() => { setMoney(null); run(load); }} onChanged={load} /></Suspense></>;
+  if (money) {
+    return (
+      <>
+        <Brand initials={initials} notifications={notifications} onNotifications={readNotifications} onProfile={openProfile} />
+        <Suspense fallback={<ScreenFallback />}>
+          <Money
+            token={token}
+            people={people}
+            accounts={linked}
+            isMerchant={Boolean(me.merchant)}
+            targetPerson={requestTarget}
+            logout={logout}
+            initialView={money}
+            close={() => { setMoney(null); setRequestTarget(null); run(load); }}
+            onChanged={load}
+          />
+        </Suspense>
+      </>
+    );
+  }
 
   if (transfer) {
     return <><Brand initials={initials} notifications={notifications} onNotifications={readNotifications} onProfile={openProfile} /><Suspense fallback={<ScreenFallback />}><Transfer token={token} type={transfer} accounts={linked} logout={logout}
       close={() => { setTransfer(null); run(load); }} /></Suspense></>;
   }
-  const payPerson = (to) => { setScanned({ to, amount: '' }); setPaying(true); };
+  const payPerson = (to, name) => { setScanned({ to, ...(name && { name }), amount: '' }); setPaying(true); };
   if (chatWith && !paying) {
-    return <><Brand initials={initials} notifications={notifications} onNotifications={readNotifications} onProfile={openProfile} /><Suspense fallback={<ScreenFallback />}><Chat token={token} person={chatWith} logout={logout} onPay={() => payPerson(chatWith.upiId)}
-      close={() => { setChatWith(null); run(load); }} /></Suspense></>;
+    return (
+      <Suspense fallback={<ScreenFallback />}>
+        <Chat
+          token={token}
+          person={chatWith}
+          accounts={linked}
+          isMerchant={Boolean(me.merchant)}
+          logout={logout}
+          onPay={() => payPerson(chatWith.upiId, chatWith.name)}
+          onRequest={() => { setRequestTarget(chatWith); setMoney('request'); }}
+          onUpdated={() => run(load)}
+          close={() => { setChatWith(null); run(load); }}
+        />
+      </Suspense>
+    );
+  }
+  if (qrOpen) {
+    return (
+      <Suspense fallback={<ScreenFallback />}>
+        <MyQr
+          fullScreen
+          token={token}
+          logout={logout}
+          upiId={me.upiId}
+          name={me.name}
+          account={linked[0]}
+          onScan={() => { setQrOpen(false); setScanning(true); }}
+          close={() => setQrOpen(false)}
+        />
+      </Suspense>
+    );
   }
   if (bill) {
     return <Suspense fallback={<ScreenFallback />}><Bill token={token} type={bill.type} preset={bill.preset} accounts={linked} logout={logout}
       close={() => { setBill(null); run(load); }} /></Suspense>;
+  }
+  if (merchantOpen && me.merchant) {
+    return <Suspense fallback={<ScreenFallback />}><MerchantHub token={token} logout={logout} me={me} accounts={linked} history={history} onChanged={() => run(load)} close={() => setMerchantOpen(false)} /></Suspense>;
   }
   const openBill = (type, preset) => setBill({ type, preset });
   if (billsOpen && !paying) {
@@ -409,7 +464,10 @@ function App({ token, logout, signOut, lockApp, pinOn, onPinSet, onPinRemoved, n
     return <Suspense fallback={<ScreenFallback />}><Pay token={token} accounts={linked} logout={logout} scanned={scanned}
       close={() => { setScanned(null); setPaying(false); run(load); }} /></Suspense>;
   }
-  const go = (t) => { setSection(null); setTab(t); loadIfStale(); };
+  const go = (t) => {
+    withViewTransition(() => { setSection(null); setTab(t); }, { focusSelector: '.phone h1, .phone h2' });
+    loadIfStale();
+  };
   const makePrimary = (accountId) => run(async () => {
     await api('/upi/primary', { token, body: { accountId } });
     await load();
@@ -467,7 +525,7 @@ function App({ token, logout, signOut, lockApp, pinOn, onPinSet, onPinRemoved, n
             onBalance={() => setBalanceFor(linked[0])} onScan={() => setScanning(true)}
             onSend={() => setSending(true)} onBill={openBill}
             onAllBills={() => setBillsOpen(true)} onAllPeople={() => setSending(true)} onHistory={() => go('history')}
-            onPerson={setPerson} onMoney={setMoney} onMerchantPay={payPerson} />
+            onPerson={(p) => setChatWith(p)} onMoney={setMoney} onMerchantPay={payPerson} onMerchantHub={() => setMerchantOpen(true)} />
         )}
         {tab === 'history' && <><PageHead title="Activity" sub="Find payments, recharges, and money you’ve received." /><Suspense fallback={<ScreenFallback />}><History rows={history} token={token} accounts={linked} isMerchant={Boolean(me.merchant)} logout={logout} onChanged={() => run(load)} /></Suspense></>}
         {tab === 'rewards' && <PageHead title="Rewards" sub="Explore offers and keep track of the ones you save." />}
@@ -483,28 +541,26 @@ function App({ token, logout, signOut, lockApp, pinOn, onPinSet, onPinRemoved, n
         )}
         {error && <p className="error">{error}</p>}
       </div>
-      {person && (
-        <Sheet title={person.name} close={() => setPerson(null)}>
-          <p className="muted">{person.upiId}</p>
-          <button onClick={() => { payPerson(person.upiId); setPerson(null); }}>Pay</button>
-          <button onClick={() => { setChatWith(person); setPerson(null); }}>Send a message</button>
-        </Sheet>
-      )}
       {statementFor && (
         <Suspense fallback={<Sheet title={`Statement • ${statementFor.bankCode} •• ${statementFor.last4}`} close={() => setStatementFor(null)}><p className="muted center">Loading statement…</p></Sheet>}>
           <Statement token={token} account={statementFor} logout={logout} close={() => setStatementFor(null)} />
         </Suspense>
       )}
       {balanceFor && (
-        <Balance
+        <BalanceScreen
           token={token}
           account={balanceFor}
+          accounts={linked}
+          history={history}
+          isMerchant={Boolean(me.merchant)}
           logout={logout}
           onVerified={(id, paise) => setVerifiedBalances((prev) => ({ ...prev, [id]: paise }))}
+          onSeeAll={() => { setBalanceFor(null); go('history'); }}
+          onStatement={() => { const acct = balanceFor; setBalanceFor(null); setStatementFor(acct); }}
+          onUpdated={() => run(load)}
           close={() => setBalanceFor(null)}
         />
       )}
-      {qrOpen && <Sheet title="My QR code" close={() => setQrOpen(false)}><Suspense fallback={<ScreenFallback />}><MyQr token={token} logout={logout} upiId={me.upiId} name={me.name} /></Suspense></Sheet>}
       <nav className="dock">
         {[['home', 'home', 'Home'], ['history', 'activity', 'Activity']].map(([t, icon, label]) => (
           <button key={t} className={tab === t ? 'on' : ''} onClick={() => go(t)}><Icon name={icon} />{label}</button>
@@ -609,51 +665,5 @@ function Link({ token, accounts, logout, signOut, cancel, done }) {
         <button type="button" className="ghost" onClick={signOut}>Log out</button>
       </form>
     </div>
-  );
-}
-
-function Balance({ token, account, logout, onVerified, close }) {
-  const [balance, setBalance] = useState(null);
-  const [pin, setPin] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [error, run] = useRun(logout);
-  const submit = (enteredPin) => {
-    run(async () => {
-      setBusy(true);
-      try {
-        const res = await api('/upi/balance', { token, body: { accountId: account.id, pin: enteredPin } });
-        const paise = Number(res.balancePaise ?? 0);
-        setBalance(paise);
-        onVerified?.(account.id, paise);
-      } catch (e) {
-        setPin('');
-        throw e;
-      } finally {
-        setBusy(false);
-      }
-    });
-  };
-  return (
-    <Sheet title={`${account.bankName} •••• ${account.last4}`} close={close}>
-      {balance === null ? (
-        <PinPad
-          compact
-          length={6}
-          value={pin}
-          onChange={setPin}
-          onSubmit={submit}
-          title="Enter UPI PIN"
-          subtitle="Verify to check your available balance."
-          error={error}
-          busy={busy}
-        />
-      ) : (
-        <div className="balance-result center">
-          <small className="muted">Available balance</small>
-          <p className="balance">{rupees(balance)}</p>
-          <small className="muted">{account.bankName} · {account.accountType === 'CURRENT' ? 'Current' : 'Savings'} · •••• {account.last4}</small>
-        </div>
-      )}
-    </Sheet>
   );
 }

@@ -55,8 +55,17 @@ export async function issueOtp(email, { store = redis, mail = sendEmail, purpose
     return;
   }
   const isEmailChange = purpose === 'email-change';
-  const subject = isEmailChange ? 'Confirm your new PaySphere email' : 'Your PaySphere login code';
-  const heading = isEmailChange ? 'Your PaySphere email verification OTP is' : 'Your PaySphere OTP is';
+  const isUnfreeze = purpose === 'unfreeze';
+  const subject = isEmailChange
+    ? 'Confirm your new PaySphere email'
+    : isUnfreeze
+      ? 'Confirm your PaySphere account unfreeze request'
+      : 'Your PaySphere login code';
+  const heading = isEmailChange
+    ? 'Your PaySphere email verification OTP is'
+    : isUnfreeze
+      ? 'Your PaySphere account unfreeze OTP is'
+      : 'Your PaySphere OTP is';
   try {
     await mail({
       to: email,

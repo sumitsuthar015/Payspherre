@@ -1,10 +1,13 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { api, rupees, newRequestId } from '../lib/ui.jsx';
 import { parseAmountToRupeesString, paiseToInput } from '../lib/qr.js';
-import Sheet from './Sheet.jsx';
+import Icon from './Icon.jsx';
 import PinPad from './PinPad.jsx';
 
 const stamp = (date) => new Date(date).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' });
+const initialsOf = (name = '') => name.trim().split(/\s+/).map((w) => w[0]).slice(0, 2).join('').toUpperCase() || '?';
+const displayAmount = (paise) => rupees(paise).replace(/\.00$/, '');
 
 function toPaise(raw) {
   const formatted = parseAmountToRupeesString(raw);
@@ -13,9 +16,58 @@ function toPaise(raw) {
   return Number(w) * 100 + Number(f);
 }
 
-export default function Receipt({ transaction, token, accounts = [], isMerchant = false, logout, onUpdated, close }) {
+function buildSteps(shown) {
+  const state = shown.state || (shown.status === 'success' ? 'SUCCESS' : shown.status === 'reversed' ? 'REVERSED' : shown.status === 'pending' ? 'CREDIT_PENDING' : 'FAILED');
+  const failedBeforeDebit = state === 'FAILED';
+  const isSuccess = shown.status === 'success';
+  const isPending = shown.status === 'pending';
+  const isReversed = shown.status === 'reversed';
+
+  return [
+    { label: 'Payment started', tone: 'ok', symbol: '✓' },
+    {
+      label: isReversed
+        ? 'Reversal processed by bank'
+        : isPending
+          ? 'Payment processing by partner bank'
+          : failedBeforeDebit
+            ? 'Payment declined by bank'
+            : 'Processed by partner bank',
+      tone: failedBeforeDebit ? 'bad' : isPending ? 'warn' : isReversed ? 'info' : 'ok',
+      symbol: failedBeforeDebit ? '!' : isPending ? '…' : isReversed ? '↺' : '✓',
+    },
+    {
+      label: isReversed
+        ? 'Amount returned to your bank'
+        : isSuccess
+          ? (shown.sent ? "Money deposited in recipient's bank" : 'Money deposited in your bank')
+          : "Money deposited in recipient's bank",
+      tone: isSuccess ? 'ok' : isReversed ? 'info' : 'idle',
+      symbol: isSuccess ? '✓' : isReversed ? '↺' : '',
+    },
+  ];
+}
+
+export default function Receipt({
+  transaction,
+  token,
+  accounts = [],
+  isMerchant = false,
+  inline = false,
+  onCheckStatus,
+  checkingStatus = false,
+  logout,
+  onUpdated,
+  close,
+}) {
+  const dialogRef = useRef(null);
+  const closeRef = useRef(close);
+  closeRef.current = close;
+
   const [live, setLive] = useState(null);
   const [mode, setMode] = useState(null); // null | 'WRONG_RECIPIENT' | 'FRAUD' | 'COMPLAINT' | 'BLOCK' | 'REFUND' | 'REFUND_PIN'
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [detailsOpen, setDetailsOpen] = useState(true);
   const [reason, setReason] = useState('');
   const [refundAmount, setRefundAmount] = useState('');
   const [refundAccountId, setRefundAccountId] = useState(accounts[0]?.id || '');
@@ -25,58 +77,114 @@ export default function Receipt({ transaction, token, accounts = [], isMerchant 
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
 
+  useEffect(() => {
+    if (inline) return undefined;
+    const dialog = dialogRef.current;
+    if (!dialog) return undefined;
+    if (!dialog.open) dialog.showModal();
+    const onCancel = (e) => {
+      e.preventDefault();
+      closeRef.current?.();
+    };
+    dialog.addEventListener('cancel', onCancel);
+    return () => {
+      dialog.removeEventListener('cancel', onCancel);
+      if (dialog.open) dialog.close();
+    };
+  }, [inline]);
+
   const fetchLive = useCallback(() => {
     if (!transaction || !token) return;
     const ref = transaction.txnId || transaction.id;
+    if (!ref) return;
     api(`/upi/payments/${encodeURIComponent(ref)}`, { token }).then(setLive).catch(() => {});
   }, [transaction, token]);
 
   useEffect(() => {
     setLive(null);
     setMode(null);
+    setMenuOpen(false);
     setMsg('');
     setErr('');
+    setDetailsOpen(true);
     fetchLive();
   }, [fetchLive]);
 
   if (!transaction) return null;
   const shown = live ? { ...transaction, ...live } : transaction;
-  const reference = shown.txnId || `PS-${shown.id.toUpperCase()}`;
-  const direction = shown.self ? 'Self transfer' : shown.sent ? 'Payment sent' : 'Payment received';
-  const symbol = shown.status === 'success' ? '✓' : shown.status === 'pending' ? '…' : shown.status === 'reversed' ? '↺' : '!';
+  const reference = shown.txnId || `PS-${String(shown.id || '').toUpperCase()}`;
+  const partyName = shown.name || shown.payeeName || 'Payee';
+  const partyUpi = shown.upiId || (shown.sent ? shown.payeeUpi : shown.payerUpi) || '';
+  const direction = shown.self ? 'Self transfer' : shown.sent ? `To ${partyName}` : `From ${partyName}`;
+  const statusLabel = shown.status === 'success'
+    ? 'Completed'
+    : shown.status === 'pending'
+      ? 'Payment pending'
+      : shown.status === 'reversed'
+        ? 'Reversed'
+        : 'Payment failed';
+  const statusSymbol = shown.status === 'success' ? '✓' : shown.status === 'pending' ? '…' : shown.status === 'reversed' ? '↺' : '!';
   const refundedPaise = shown.refundedPaise || 0;
-  const remainingPaise = Math.max(0, shown.amountPaise - refundedPaise);
-  const canRaise = shown.sent && !shown.self && shown.status === 'success';
-  const canBlock = shown.sent && !shown.self && Boolean(shown.upiId);
-  const canRefund = !shown.sent && !shown.self && isMerchant && shown.status === 'success' && remainingPaise > 0;
+  const remainingPaise = Math.max(0, (shown.amountPaise || 0) - refundedPaise);
+  const canRaise = Boolean(shown.sent && !shown.self && shown.status === 'success');
+  const canBlock = Boolean(shown.sent && !shown.self && partyUpi);
+  const canRefund = Boolean(!shown.sent && !shown.self && isMerchant && shown.status === 'success' && remainingPaise > 0);
+  const steps = buildSteps(shown);
+  const showStepper = shown.status !== 'success';
+  const matchedAcct = accounts.find((a) => a.bankCode && a.bankCode === shown.remitterBankCode) || accounts[0];
+  const bankTitle = matchedAcct?.bankName
+    ? `${matchedAcct.bankName} ${matchedAcct.last4}`
+    : (shown.remitterBankCode && shown.beneficiaryBankCode ? `${shown.remitterBankCode} → ${shown.beneficiaryBankCode}` : 'PaySphere Bank');
+  const switchRoute = shown.remitterBankCode && shown.beneficiaryBankCode
+    ? `${shown.remitterBankCode} → ${shown.beneficiaryBankCode}`
+    : '';
+  const createdDate = shown.at || shown.createdAt || new Date().toISOString();
 
-  const details = [
-    'PaySphere demo receipt',
-    `Transaction ID: ${reference}`,
+  const detailsText = [
+    'PaySphere receipt (test only)',
+    `UPI Transaction ID: ${reference}`,
     shown.switchRefId ? `Switch Ref: ${shown.switchRefId}` : '',
-    shown.remitterBankCode && shown.beneficiaryBankCode ? `Switch Route: ${shown.remitterBankCode} -> ${shown.beneficiaryBankCode}` : '',
+    switchRoute ? `Switch Route: ${switchRoute.replace('→', '->')}` : '',
     shown.rrn ? `RRN: ${shown.rrn}` : '',
     shown.utr ? `UTR: ${shown.utr}` : '',
     shown.responseCode ? `Response Code: ${shown.responseCode}` : '',
-    `State: ${shown.state || shown.status}`,
-    `Status: ${shown.status}`,
-    `Type: ${direction}`,
+    `Status: ${statusLabel} (${shown.state || shown.status})`,
     `Amount: ${rupees(shown.amountPaise)}`,
     refundedPaise > 0 ? `Refunded: ${rupees(refundedPaise)}` : '',
-    `${shown.sent ? 'Paid to' : 'Received from'}: ${shown.name}`,
-    shown.upiId ? `UPI ID: ${shown.upiId}` : '',
+    `${shown.sent ? 'To' : 'From'}: ${partyName}`,
+    partyUpi ? `UPI ID: ${partyUpi}` : '',
     shown.mcc ? `MCC: ${shown.mcc}` : '',
     shown.note ? `Note: ${shown.note}` : '',
     shown.reason ? `Reason: ${shown.reason}` : '',
-    `Date: ${stamp(shown.at || shown.createdAt)}`,
-    'Demo transaction only. Not a real bank or UPI receipt.',
+    `Date: ${stamp(createdDate)}`,
+    'Test transaction only. Not a real bank or UPI receipt.',
   ].filter(Boolean).join('\n');
 
-  const download = () => {
-    const file = URL.createObjectURL(new Blob([details], { type: 'text/plain;charset=utf-8' }));
+  const downloadReceipt = () => {
+    const file = URL.createObjectURL(new Blob([detailsText], { type: 'text/plain;charset=utf-8' }));
     const link = document.createElement('a');
     link.href = file; link.download = `paysphere-receipt-${reference}.txt`; link.click();
     setTimeout(() => URL.revokeObjectURL(file), 1000);
+  };
+
+  const shareOrDownload = async () => {
+    if (typeof navigator?.share === 'function') {
+      try {
+        await navigator.share({ title: `Receipt ${reference}`, text: detailsText });
+        return;
+      } catch (e) {
+        if (e?.name === 'AbortError') return;
+      }
+    }
+    downloadReceipt();
+  };
+
+  const openAction = (nextMode) => {
+    setMenuOpen(false);
+    setErr('');
+    setReason('');
+    if (nextMode === 'REFUND') setRefundAmount(paiseToInput(remainingPaise));
+    setMode(nextMode);
   };
 
   const submitDisputeOrBlock = async (e) => {
@@ -84,10 +192,10 @@ export default function Receipt({ transaction, token, accounts = [], isMerchant 
     setErr(''); setMsg(''); setBusy(true);
     try {
       if (mode === 'BLOCK') {
-        await api('/upi/block', { token, body: { upiId: shown.upiId, reason: reason.trim() } });
-        setMsg(`Blocked ${shown.name}. You can unblock them in Profile → Blocked payees.`);
+        await api('/upi/block', { token, body: { upiId: partyUpi, reason: reason.trim() } });
+        setMsg(`Blocked ${partyName}. You can unblock them in Profile → Blocked payees.`);
       } else {
-        const res = await api('/upi/disputes', { token, body: { txnId: reference, type: mode, reason: reason.trim() || `${mode.replaceAll('_', ' ')}` } });
+        const res = await api('/upi/disputes', { token, body: { txnId: reference, type: mode, reason: reason.trim() || mode.replaceAll('_', ' ') } });
         setMsg(mode === 'WRONG_RECIPIENT'
           ? `Ticket ${res.ticketId} created. Money returns only with recipient consent.`
           : `Ticket ${res.ticketId} submitted (${res.status}).`);
@@ -137,176 +245,325 @@ export default function Receipt({ transaction, token, accounts = [], isMerchant 
     } finally { setBusy(false); }
   };
 
-  return (
-    <Sheet title="Transaction details" close={close}>
-      {mode === 'REFUND_PIN' ? (
-        <PinPad
-          compact
-          length={6}
-          value={pin}
-          onChange={setPin}
-          onSubmit={confirmRefund}
-          meta="Merchant refund"
-          amount={rupees(toPaise(refundAmount) || 0)}
-          title="Enter UPI PIN to refund"
-          subtitle={`Refunding ${shown.name} for ${reference}`}
-          error={err}
-          busy={busy}
-          extra={<div className="pinpad-links"><button type="button" className="ghost" disabled={busy} onClick={() => setMode('REFUND')}>Back</button></div>}
-        />
-      ) : (
-        <div className="receipt">
-          <span className={`receipt-mark ${shown.status}`}>{symbol}</span>
-          <b>{direction}</b>
-          <strong>{rupees(shown.amountPaise)}</strong>
-          <p>{shown.name}</p>
-          <small>{stamp(shown.at || shown.createdAt)}</small>
-          <dl>
-            <div><dt>Status</dt><dd>{shown.status}{shown.state && ` (${shown.state})`}</dd></div>
-            <div><dt>Transaction ID</dt><dd className="mono">{reference}</dd></div>
-            {shown.switchRefId && <div><dt>Switch Ref</dt><dd className="mono">{shown.switchRefId}</dd></div>}
-            {shown.remitterBankCode && shown.beneficiaryBankCode && (
-              <div><dt>Switch route</dt><dd className="mono">{shown.remitterBankCode} → {shown.beneficiaryBankCode}</dd></div>
-            )}
-            {shown.rrn && <div><dt>RRN</dt><dd className="mono">{shown.rrn}</dd></div>}
-            {shown.utr && <div><dt>UTR</dt><dd className="mono">{shown.utr}</dd></div>}
-            {shown.responseCode && <div><dt>Resp code</dt><dd className="mono">{shown.responseCode}</dd></div>}
-            {shown.upiId && <div><dt>UPI ID</dt><dd className="mono">{shown.upiId}</dd></div>}
-            {shown.mcc && <div><dt>MCC</dt><dd className="mono">{shown.mcc}</dd></div>}
-            {refundedPaise > 0 && <div><dt>Refunded</dt><dd>{rupees(refundedPaise)} (left: {rupees(remainingPaise)})</dd></div>}
-            {shown.riskFlags?.length > 0 && <div><dt>Flags</dt><dd className="mono">{shown.riskFlags.join(', ')}</dd></div>}
-            {shown.note && <div><dt>Note</dt><dd>{shown.note}</dd></div>}
-            {shown.reason && <div><dt>Reason</dt><dd>{shown.reason}</dd></div>}
-          </dl>
+  const hasActions = canRaise || canBlock || canRefund;
 
-          {msg && <p className="notice">{msg}</p>}
-          {err && <p className="error">{err}</p>}
-
-          {mode && mode !== 'REFUND' && (
-            <form className="inline-action-box stack" onSubmit={submitDisputeOrBlock}>
-              <h3>
-                {mode === 'WRONG_RECIPIENT' ? 'Request return (needs recipient consent)'
-                  : mode === 'FRAUD' ? 'Report fraud'
-                    : mode === 'BLOCK' ? `Block ${shown.name}`
-                      : 'Raise complaint ticket'}
-              </h3>
-              <input
-                value={reason}
-                onChange={(e) => setReason(e.target.value)}
-                maxLength={mode === 'BLOCK' ? 160 : 400}
-                placeholder={mode === 'BLOCK' ? 'Optional reason' : 'Describe what happened'}
-                required={mode !== 'BLOCK'}
-              />
-              <div className="row">
-                <button type="submit" disabled={busy}>{busy ? 'Submitting…' : mode === 'BLOCK' ? 'Block payee' : 'Submit ticket'}</button>
-                <button type="button" className="ghost" disabled={busy} onClick={() => { setMode(null); setErr(''); }}>Cancel</button>
-              </div>
-            </form>
-          )}
-
-          {mode === 'REFUND' && (
-            <form className="inline-action-box stack" onSubmit={startRefund}>
-              <h3>Issue refund (max {rupees(remainingPaise)})</h3>
-              {accounts.length > 0 && (
-                <select value={refundAccountId} onChange={(e) => setRefundAccountId(e.target.value)}>
-                  {accounts.map((a) => <option key={a.id} value={a.id}>{a.bankName} ···· {a.last4}</option>)}
-                </select>
-              )}
-              <input
-                type="number"
-                min="1"
-                max={remainingPaise / 100}
-                step="0.01"
-                inputMode="decimal"
-                placeholder={`Up to ${paiseToInput(remainingPaise)}`}
-                value={refundAmount}
-                onChange={(e) => setRefundAmount(e.target.value)}
-                required
-              />
-              <input value={reason} onChange={(e) => setReason(e.target.value)} maxLength={200} placeholder="Reason (optional)" />
-              <div className="row">
-                <button type="button" className="chip" onClick={() => setRefundAmount(paiseToInput(remainingPaise))}>Full amount</button>
-                <button type="submit">Continue to PIN</button>
-                <button type="button" className="ghost" onClick={() => { setMode(null); setErr(''); }}>Cancel</button>
-              </div>
-            </form>
-          )}
-
-          {!mode && (canRaise || canBlock || canRefund) && (
-            <div className="receipt-actions">
-              {canRefund && (
-                <button type="button" className="chip on" onClick={() => { setRefundAmount(paiseToInput(remainingPaise)); setReason(''); setErr(''); setMode('REFUND'); }}>
-                  Issue refund
-                </button>
-              )}
-              {canRaise && remainingPaise > 0 && (
-                <button type="button" className="chip" onClick={() => { setReason(''); setErr(''); setMode('WRONG_RECIPIENT'); }}>
-                  Wrong recipient
-                </button>
-              )}
-              {canRaise && (
-                <button type="button" className="chip" onClick={() => { setReason(''); setErr(''); setMode('COMPLAINT'); }}>
-                  Complaint
-                </button>
-              )}
-              {canRaise && (
-                <button type="button" className="chip danger" onClick={() => { setReason(''); setErr(''); setMode('FRAUD'); }}>
-                  Report fraud
-                </button>
-              )}
-              {canBlock && (
-                <button type="button" className="chip" onClick={() => { setReason(''); setErr(''); setMode('BLOCK'); }}>
-                  Block payee
-                </button>
-              )}
+  const content = (
+    <div className="rcp-screen" onClick={() => { if (menuOpen) setMenuOpen(false); }}>
+      <header className="rcp-topbar">
+        <button type="button" className="rcp-icon-btn" aria-label="Back" disabled={busy} onClick={mode === 'REFUND_PIN' ? () => setMode('REFUND') : close}>
+          <Icon name="back" />
+        </button>
+        <div className="rcp-menu-wrap" onClick={(e) => e.stopPropagation()}>
+          <button
+            type="button"
+            className="rcp-icon-btn"
+            aria-label="More options"
+            aria-expanded={menuOpen}
+            aria-haspopup="menu"
+            onClick={() => setMenuOpen((prev) => !prev)}
+          >
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <circle cx="12" cy="5" r="2" />
+              <circle cx="12" cy="12" r="2" />
+              <circle cx="12" cy="19" r="2" />
+            </svg>
+          </button>
+          {menuOpen && (
+            <div className="rcp-menu" role="menu">
+              {canRefund && <button type="button" role="menuitem" onClick={() => openAction('REFUND')}>Issue refund</button>}
+              {canRaise && remainingPaise > 0 && <button type="button" role="menuitem" onClick={() => openAction('WRONG_RECIPIENT')}>Wrong recipient</button>}
+              {canRaise && <button type="button" role="menuitem" onClick={() => openAction('COMPLAINT')}>Raise complaint</button>}
+              {canRaise && <button type="button" role="menuitem" className="danger" onClick={() => openAction('FRAUD')}>Report fraud</button>}
+              {canBlock && <button type="button" role="menuitem" onClick={() => openAction('BLOCK')}>Block payee</button>}
+              <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); downloadReceipt(); }}>Download receipt (.txt)</button>
             </div>
           )}
-
-          {live?.refunds?.length > 0 && (
-            <div className="txn-timeline">
-              <h3>Refunds</h3>
-              <ul>
-                {live.refunds.map((rf) => (
-                  <li key={rf.refundId}>
-                    <b>{rupees(rf.amountPaise)} · {rf.refundId}</b>
-                    <small>{stamp(rf.at)} · {rf.reason}</small>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-
-          {live?.disputes?.length > 0 && (
-            <div className="txn-timeline">
-              <h3>Tickets &amp; disputes</h3>
-              <ul>
-                {live.disputes.map((d) => (
-                  <li key={d.ticketId}>
-                    <b>{d.ticketId} · {d.type.replaceAll('_', ' ')} ({d.status})</b>
-                    <small>{d.reason}{d.returnTxnId ? ` · Return ${d.returnTxnId}` : ''}</small>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-
-          {live?.events?.length > 0 && (
-            <div className="txn-timeline">
-              <h3>Status timeline</h3>
-              <ul>
-                {live.events.map((ev, i) => (
-                  <li key={`${ev.toState}-${i}`}>
-                    <b>{ev.toState}</b>
-                    <small>{stamp(ev.at)}{ev.reason ? ` · ${ev.reason}` : ''}</small>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-          <small className="muted">Demo transaction only · server-verified status</small>
-          <button onClick={download}>Download receipt</button>
         </div>
+      </header>
+
+      <div className="rcp-scroll">
+        {mode === 'REFUND_PIN' ? (
+          <div className="rcp-pin-wrap">
+            <PinPad
+              compact
+              length={6}
+              value={pin}
+              onChange={setPin}
+              onSubmit={confirmRefund}
+              meta="Merchant refund"
+              amount={rupees(toPaise(refundAmount) || 0)}
+              title="Enter UPI PIN to refund"
+              subtitle={`Refunding ${partyName} for ${reference}`}
+              error={err}
+              busy={busy}
+              extra={<div className="pinpad-links"><button type="button" className="ghost" disabled={busy} onClick={() => setMode('REFUND')}>Back</button></div>}
+            />
+          </div>
+        ) : (
+          <div className="receipt gpay-receipt">
+            <div className="rcp-hero">
+              <span className="rcp-avatar" aria-hidden="true">{initialsOf(partyName)}</span>
+              <p className="rcp-direction">{direction}</p>
+              <strong className="rcp-amount">{displayAmount(shown.amountPaise)}</strong>
+
+              {!mode && (
+                <div className="rcp-quick-actions">
+                  {shown.status === 'pending' && onCheckStatus && (
+                    <button type="button" className="chip on" disabled={checkingStatus} onClick={onCheckStatus}>
+                      {checkingStatus ? 'Checking…' : 'Check status'}
+                    </button>
+                  )}
+                  {canRefund && (
+                    <button type="button" className="chip on" onClick={() => openAction('REFUND')}>
+                      Issue refund
+                    </button>
+                  )}
+                  <button type="button" className={shown.status === 'pending' || canRefund ? 'chip' : 'chip on'} onClick={close}>
+                    Done
+                  </button>
+                  {hasActions && (
+                    <button type="button" className="chip" onClick={(e) => { e.stopPropagation(); setMenuOpen((prev) => !prev); }}>
+                      Need help
+                    </button>
+                  )}
+                </div>
+              )}
+
+              <div className="rcp-status-row">
+                <i className={`rcp-status-dot ${shown.status}`} aria-hidden="true">{statusSymbol}</i>
+                <span>{statusLabel}</span>
+              </div>
+              <small className="rcp-date">{stamp(createdDate)}</small>
+            </div>
+
+            {shown.riskFlags?.length > 0 && (
+              <p className="spoof-alert rcp-flag-banner" role="status">
+                Flagged for safety review: {shown.riskFlags.join(', ').replaceAll('_', ' ')}.
+              </p>
+            )}
+
+            {showStepper && (
+              <div className="rcp-card">
+                <div className="rcp-stepper" aria-label="Payment progress">
+                  {steps.map((step, i) => (
+                    <div className={`rcp-step ${step.tone}`} key={step.label}>
+                      <div className="rcp-step-track">
+                        <span className={`rcp-step-node ${step.tone}`} aria-hidden="true">{step.symbol}</span>
+                        {i < steps.length - 1 && <span className="rcp-step-line" aria-hidden="true" />}
+                      </div>
+                      <span className="rcp-step-label">{step.label}</span>
+                    </div>
+                  ))}
+                </div>
+                {shown.status === 'failed' && (
+                  <p className="rcp-status-note bad">
+                    {shown.reason || "Error: Can't complete payment. Any amount deducted will be reversed automatically."}
+                  </p>
+                )}
+                {shown.status === 'pending' && (
+                  <p className="rcp-status-note warn">
+                    {shown.reason || 'Do not pay again. Your bank is still confirming this transaction.'}
+                  </p>
+                )}
+                {shown.status === 'reversed' && (
+                  <p className="rcp-status-note info">
+                    {shown.reason || 'This transaction was reversed back to the source bank account.'}
+                  </p>
+                )}
+              </div>
+            )}
+
+            <div className="rcp-card">
+              <button
+                type="button"
+                className="rcp-card-toggle"
+                aria-expanded={detailsOpen}
+                onClick={() => setDetailsOpen((prev) => !prev)}
+              >
+                <span className="rcp-bank-head">
+                  <i className="rcp-bank-icon" aria-hidden="true"><Icon name="bank" /></i>
+                  <b>{bankTitle}</b>
+                </span>
+                <span className={`rcp-chevron${detailsOpen ? ' open' : ''}`} aria-hidden="true"><Icon name="next" /></span>
+              </button>
+
+              {detailsOpen && (
+                <div className="rcp-meta-list">
+                  <div className="rcp-meta-item">
+                    <span>UPI transaction ID</span>
+                    <b className="mono">{reference}</b>
+                  </div>
+                  <div className="rcp-meta-item">
+                    <span>{shown.sent ? 'To' : 'From'}: {partyName}</span>
+                    {partyUpi && <b className="mono">{partyUpi}</b>}
+                  </div>
+                  {shown.switchRefId && (
+                    <div className="rcp-meta-item">
+                      <span>Switch reference</span>
+                      <b className="mono">{shown.switchRefId}</b>
+                    </div>
+                  )}
+                  {switchRoute && (
+                    <div className="rcp-meta-item">
+                      <span>Switch route</span>
+                      <b className="mono">{switchRoute}</b>
+                    </div>
+                  )}
+                  {shown.rrn && (
+                    <div className="rcp-meta-item">
+                      <span>RRN</span>
+                      <b className="mono">{shown.rrn}</b>
+                    </div>
+                  )}
+                  {shown.utr && (
+                    <div className="rcp-meta-item">
+                      <span>UTR</span>
+                      <b className="mono">{shown.utr}</b>
+                    </div>
+                  )}
+                  {shown.responseCode && (
+                    <div className="rcp-meta-item">
+                      <span>Response code / state</span>
+                      <b className="mono">{shown.responseCode} · {shown.state || shown.status}</b>
+                    </div>
+                  )}
+                  {shown.mcc && (
+                    <div className="rcp-meta-item">
+                      <span>Merchant category (MCC)</span>
+                      <b className="mono">{shown.mcc}</b>
+                    </div>
+                  )}
+                  {refundedPaise > 0 && (
+                    <div className="rcp-meta-item">
+                      <span>Refunded</span>
+                      <b>{rupees(refundedPaise)} (left: {rupees(remainingPaise)})</b>
+                    </div>
+                  )}
+                  {shown.note && (
+                    <div className="rcp-meta-item">
+                      <span>Note</span>
+                      <b>{shown.note}</b>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {msg && <p className="notice">{msg}</p>}
+            {err && <p className="error">{err}</p>}
+
+            {mode && mode !== 'REFUND' && (
+              <form className="inline-action-box stack" onSubmit={submitDisputeOrBlock}>
+                <h3>
+                  {mode === 'WRONG_RECIPIENT' ? 'Request return (needs recipient consent)'
+                    : mode === 'FRAUD' ? 'Report fraud'
+                      : mode === 'BLOCK' ? `Block ${partyName}`
+                        : 'Raise complaint ticket'}
+                </h3>
+                <input
+                  value={reason}
+                  onChange={(e) => setReason(e.target.value)}
+                  maxLength={mode === 'BLOCK' ? 160 : 400}
+                  placeholder={mode === 'BLOCK' ? 'Optional reason' : 'Describe what happened'}
+                  required={mode !== 'BLOCK'}
+                />
+                <div className="row">
+                  <button type="submit" disabled={busy}>{busy ? 'Submitting…' : mode === 'BLOCK' ? 'Block payee' : 'Submit ticket'}</button>
+                  <button type="button" className="ghost" disabled={busy} onClick={() => { setMode(null); setErr(''); }}>Cancel</button>
+                </div>
+              </form>
+            )}
+
+            {mode === 'REFUND' && (
+              <form className="inline-action-box stack" onSubmit={startRefund}>
+                <h3>Issue refund (max {rupees(remainingPaise)})</h3>
+                {accounts.length > 0 && (
+                  <select value={refundAccountId} onChange={(e) => setRefundAccountId(e.target.value)}>
+                    {accounts.map((a) => <option key={a.id} value={a.id}>{a.bankName} ···· {a.last4}</option>)}
+                  </select>
+                )}
+                <input
+                  type="number"
+                  min="1"
+                  max={remainingPaise / 100}
+                  step="0.01"
+                  inputMode="decimal"
+                  placeholder={`Up to ${paiseToInput(remainingPaise)}`}
+                  value={refundAmount}
+                  onChange={(e) => setRefundAmount(e.target.value)}
+                  required
+                />
+                <input value={reason} onChange={(e) => setReason(e.target.value)} maxLength={200} placeholder="Reason (optional)" />
+                <div className="row">
+                  <button type="button" className="chip" onClick={() => setRefundAmount(paiseToInput(remainingPaise))}>Full amount</button>
+                  <button type="submit">Continue to PIN</button>
+                  <button type="button" className="ghost" onClick={() => { setMode(null); setErr(''); }}>Cancel</button>
+                </div>
+              </form>
+            )}
+
+            {live?.refunds?.length > 0 && (
+              <div className="txn-timeline">
+                <h3>Refunds</h3>
+                <ul>
+                  {live.refunds.map((rf) => (
+                    <li key={rf.refundId}>
+                      <b>{rupees(rf.amountPaise)} · {rf.refundId}</b>
+                      <small>{stamp(rf.at)} · {rf.reason}</small>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            {live?.disputes?.length > 0 && (
+              <div className="txn-timeline">
+                <h3>Tickets &amp; disputes</h3>
+                <ul>
+                  {live.disputes.map((d) => (
+                    <li key={d.ticketId}>
+                      <b>{d.ticketId} · {d.type.replaceAll('_', ' ')} ({d.status})</b>
+                      <small>{d.reason}{d.returnTxnId ? ` · Return ${d.returnTxnId}` : ''}</small>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            {live?.events?.length > 0 && (
+              <div className="txn-timeline">
+                <h3>Status timeline</h3>
+                <ul>
+                  {live.events.map((ev, i) => (
+                    <li key={`${ev.toState}-${i}`}>
+                      <b>{ev.toState}</b>
+                      <small>{stamp(ev.at)}{ev.reason ? ` · ${ev.reason}` : ''}</small>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {mode !== 'REFUND_PIN' && (
+        <footer className="rcp-footer">
+          <span className="rcp-brand-note">PaySphere · Test only</span>
+          <button type="button" className="ghost sm-btn rcp-share-btn" onClick={shareOrDownload}>
+            Share receipt
+          </button>
+        </footer>
       )}
-    </Sheet>
+    </div>
+  );
+
+  if (inline) return content;
+
+  return createPortal(
+    <dialog ref={dialogRef} className="rcp-dialog" aria-label="Transaction details">
+      {content}
+    </dialog>,
+    document.body,
   );
 }

@@ -112,25 +112,27 @@ html[data-theme="dark"] {
 }
 
 *, *::before, *::after { box-sizing: border-box; }
-html, body { margin: 0; padding: 0; overflow-x: clip; }
+html, body { margin: 0; padding: 0; max-width: 100%; overflow-x: clip; }
+#root { max-width: 100%; overflow-x: clip; }
 body {
   background: var(--bg);
   color: var(--text);
   font-family: var(--font-sans);
-  font-size: 15px;
-  line-height: 1.5;
+  font-size: clamp(0.8rem, 0.75rem + 0.22vw, 0.92rem);
+  line-height: 1.48;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
 }
 
 h1, h2, h3 { font-family: var(--font-display); letter-spacing: -.025em; margin: 0; color: var(--text); }
-h2 { font-size: 1.05rem; font-weight: 700; }
-h3 { font-size: .875rem; font-weight: 700; color: var(--muted); }
+h1[tabindex="-1"]:focus, h2[tabindex="-1"]:focus, [tabindex="-1"]:focus { outline: none; }
+h2 { font-size: clamp(0.9rem, 0.84rem + 0.24vw, 1.02rem); font-weight: 700; }
+h3 { font-size: clamp(0.76rem, 0.72rem + 0.16vw, 0.85rem); font-weight: 700; color: var(--muted); }
 p { margin: 0; }
 a { color: var(--primary-ink); }
 
-/* Bank & Staff centered shell */
-main { max-width: 580px; margin: 0 auto; padding: 24px 16px 48px; }
+/* Bank & Staff centered shell (exclude UPI .phone; :where keeps specificity low so .bank-auth-shell/.staff-login-wrap/.bank-wide override cleanly) */
+main:where(:not(.phone)) { max-width: 580px; margin: 0 auto; padding: 24px 16px 48px; }
 main.wide { max-width: 1180px; }
 
 header {
@@ -153,6 +155,8 @@ header {
   display: flex;
   flex-direction: column;
   gap: 12px;
+  min-width: 0;
+  max-width: 100%;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
@@ -185,7 +189,7 @@ header {
 .muted { color: var(--muted); font-size: .88rem; }
 .balance {
   font-family: var(--font-display);
-  font-size: 1.85rem;
+  font-size: clamp(1.35rem, 1.05rem + 1.4vw, 1.85rem);
   font-weight: 800;
   letter-spacing: -.04em;
   font-variant-numeric: tabular-nums;
@@ -226,7 +230,7 @@ button {
   border-radius: var(--radius-md);
   padding: 11px 18px;
   font: inherit;
-  font-size: .92rem;
+  font-size: clamp(0.84rem, 0.79rem + 0.2vw, 0.92rem);
   font-weight: 600;
   cursor: pointer;
   margin-right: 0;
@@ -309,7 +313,7 @@ dd { margin: 0; text-align: right; font-weight: 600; font-family: var(--font-mon
 .welcome small { color: #cbd5e1; font-size: .84rem; }
 .welcome b {
   font-family: var(--font-display);
-  font-size: 2.15rem;
+  font-size: clamp(1.5rem, 1.1rem + 1.9vw, 2.15rem);
   font-weight: 800;
   letter-spacing: -.04em;
   font-variant-numeric: tabular-nums;
@@ -384,6 +388,7 @@ dd { margin: 0; text-align: right; font-weight: 600; font-family: var(--font-mon
   text-transform: capitalize;
   font-size: .74rem;
   font-weight: 600;
+  white-space: nowrap;
   border-radius: 999px;
   padding: 4px 10px;
   background: var(--warn-soft);
@@ -404,7 +409,7 @@ dd { margin: 0; text-align: right; font-weight: 600; font-family: var(--font-mon
 }
 .stat:hover { transform: translateY(-2px); border-color: var(--border-strong); }
 .stat small { display: block; color: var(--muted); font-size: .78rem; font-weight: 500; margin-bottom: 4px; }
-.stat b { font-family: var(--font-display); font-size: 1.35rem; font-weight: 800; letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
+.stat b { font-family: var(--font-display); font-size: clamp(1.05rem, 0.9rem + 0.75vw, 1.35rem); font-weight: 800; letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
 
 .tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
 .tabs button {
@@ -427,6 +432,36 @@ dd { margin: 0; text-align: right; font-weight: 600; font-family: var(--font-mon
 .account-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 14px; }
 .account-grid .card { margin: 0; }
 
+.ops-stack { display: grid; gap: 16px; }
+.empty-state {
+  display: grid;
+  justify-items: center;
+  text-align: center;
+  gap: 8px;
+  padding: 28px 20px;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+.empty-state-icon {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: var(--surface-2, var(--bg));
+  color: var(--muted);
+}
+.empty-state h3 { margin: 0; font-size: 1rem; }
+.empty-state p { margin: 0; max-width: 340px; }
+
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation: none !important;
+  }
+}
 .admin-panel { max-width: 100%; }
 .admin-panel .search { margin: 0; }
 .admin-panel td .badge { margin-left: 8px; }
@@ -458,20 +493,147 @@ dd { margin: 0; text-align: right; font-weight: 600; font-family: var(--font-mon
 .statement-inner .stat-row { margin: 0; }
 .filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 
-.table-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); overscroll-behavior-x: contain; }
-table { width: 100%; border-collapse: collapse; font-size: .84rem; }
-th, td { padding: 11px 12px; text-align: left; border-bottom: 1px solid var(--border); white-space: nowrap; }
-th { font-size: .72rem; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); background: var(--surface-2); }
+.table-wrap {
+  overflow-x: auto;
+  max-inline-size: 100%;
+  min-inline-size: 0;
+  container-type: inline-size;
+  container-name: data-table;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  overscroll-behavior-x: contain;
+}
+.table-wrap:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+table { width: 100%; border-collapse: collapse; font-size: clamp(0.76rem, 0.72rem + 0.18vw, 0.84rem); table-layout: auto; }
+th, td { padding: 11px 10px; text-align: left; border-bottom: 1px solid var(--border); vertical-align: middle; }
+th { font-size: .72rem; font-weight: 600; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); background: var(--surface-2); white-space: nowrap; }
+td button, td.mono, td .badge, td[data-label="Amount"], td[data-label="Balance"], td[data-label="Debit"], td[data-label="Credit"], td[data-label="Refunded"], td[data-label="Mobile"], td[data-label="DOB"] {
+  white-space: nowrap;
+  overflow-wrap: normal;
+}
+td[data-label="Reason"], td[data-label="Flags"], td[data-label="Email"], td[data-label="Details"], td[data-label="Parties"] {
+  white-space: normal;
+  overflow-wrap: break-word;
+}
 tbody tr:last-child td { border-bottom: 0; }
 tbody tr:hover { background: color-mix(in srgb, var(--surface-2) 60%, transparent); }
-.statement-page td:nth-child(2) { white-space: normal; min-width: 160px; }
-.admin-panel td.email-cell { max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
+.statement-page td:nth-child(2) { white-space: normal; min-width: 140px; }
+.admin-panel td.email-cell { max-width: 240px; overflow: hidden; text-overflow: ellipsis; }
+
+/* Wide multi-column tables automatically collapse into crisp stacked cards when narrow */
+@container data-table (width < 780px) {
+  .table-wrap table,
+  .table-wrap tbody,
+  .table-wrap tr,
+  .table-wrap td {
+    display: block;
+    width: 100%;
+  }
+  .table-wrap thead {
+    display: none;
+  }
+  .table-wrap {
+    background: transparent;
+    border: 0;
+    border-radius: 0;
+    overflow: visible;
+  }
+  .table-wrap tbody {
+    display: grid;
+    gap: 10px;
+  }
+  .table-wrap tbody tr {
+    display: grid;
+    gap: 8px;
+    padding: 13px 14px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--surface);
+    box-shadow: var(--shadow-xs);
+  }
+  .table-wrap tbody tr:hover {
+    background: var(--surface);
+  }
+  .table-wrap tbody td {
+    display: grid;
+    grid-template-columns: minmax(88px, 34%) minmax(0, 1fr);
+    column-gap: 10px;
+    row-gap: 3px;
+    align-items: start;
+    padding: 0;
+    border: 0;
+    text-align: right;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .table-wrap tbody td::before {
+    content: attr(data-label);
+    grid-column: 1;
+    grid-row: 1 / span 6;
+    font-size: .7rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: .04em;
+    color: var(--muted);
+    text-align: left;
+    padding-top: 2px;
+  }
+  .table-wrap tbody td > * {
+    grid-column: 2;
+    justify-self: end;
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .table-wrap tbody td .badge {
+    white-space: nowrap;
+    margin-left: 0;
+  }
+  .table-wrap tbody td .route-pill {
+    margin-left: 0;
+    white-space: nowrap;
+  }
+  .table-wrap tbody td[data-colspan="true"] {
+    display: block;
+    text-align: center;
+    padding: 8px 0;
+  }
+  .table-wrap tbody td[data-colspan="true"]::before,
+  .table-wrap tbody td[data-empty="true"] {
+    display: none;
+  }
+  .table-wrap tbody td[data-label="Action"],
+  .table-wrap tbody td[data-label="Decision"] {
+    display: flex;
+    justify-content: flex-end;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding-top: 8px;
+    margin-top: 2px;
+    border-top: 1px solid var(--border);
+  }
+  .table-wrap tbody td[data-label="Action"]::before,
+  .table-wrap tbody td[data-label="Decision"]::before {
+    display: none;
+  }
+  .admin-panel td.email-cell {
+    max-width: none;
+    overflow: visible;
+    text-overflow: clip;
+  }
+  .statement-page td:nth-child(2) {
+    min-width: 0;
+  }
+}
 .staff-login-wrap { min-height: 100dvh; max-width: none; margin: 0; display: grid; place-items: center; padding: 24px 16px; }
 .staff-login-card { width: 100%; max-width: 420px; display: flex; flex-direction: column; gap: 18px; }
 .staff-login-card .card { margin: 0; }
 .role-pill { font-size: .72rem; font-weight: 700; text-transform: capitalize; padding: 4px 10px; border-radius: 999px; background: var(--primary-soft); color: var(--primary-ink); }
 .admin-list li { gap: 12px; padding: 12px 0; }
 .admin-list li > span:first-child { flex: 1; min-width: 0; }
+.row-actions { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .admin-list .row-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 
 /* Shared adaptive keyframes */
@@ -489,9 +651,15 @@ html[data-reduce-motion="true"] *, html[data-reduce-motion="true"] *::before, ht
 }
 
 @media print {
-  .bank-app > :not(.statement-page), .no-print { display: none !important; }
+  .bank-app > :not(.statement-page), .shell, .no-print { display: none !important; }
   .statement-page { position: static; background: #fff; color: #000; padding: 0; }
-  .table-wrap { overflow: visible; border: 0; }
+  .table-wrap { overflow: visible; border: 0; container-type: normal; }
+  .table-wrap table { display: table !important; }
+  .table-wrap thead { display: table-header-group !important; }
+  .table-wrap tbody { display: table-row-group !important; }
+  .table-wrap tr { display: table-row !important; border: 0 !important; box-shadow: none !important; padding: 0 !important; margin: 0 !important; }
+  .table-wrap td { display: table-cell !important; border-bottom: 1px solid #ddd !important; padding: 8px 6px !important; text-align: left !important; }
+  .table-wrap td::before { display: none !important; }
 }
 
 /* ---------- Shared Logo mark (used by Bank & UPI) ---------- */
@@ -506,7 +674,7 @@ html[data-reduce-motion="true"] *, html[data-reduce-motion="true"] *::before, ht
   color: #fff;
   box-shadow: 0 4px 12px color-mix(in srgb, var(--primary) 32%, transparent);
 }
-.logo-text { font-family: var(--font-display); font-size: 1.15rem; font-weight: 800; letter-spacing: -.04em; color: var(--text); }
+.logo-text { font-family: var(--font-display); font-size: clamp(1rem, 0.92rem + 0.35vw, 1.15rem); font-weight: 800; letter-spacing: -.04em; color: var(--text); }
 
 /* ---------- Bank Portal: Auth Split Screen ---------- */
 .bank-auth-shell {
@@ -538,7 +706,7 @@ html[data-reduce-motion="true"] *, html[data-reduce-motion="true"] *::before, ht
   background: var(--hero-bg);
 }
 .bank-auth-brand .logo-text { color: #fff; }
-.bank-auth-pitch h1 { font-size: 1.85rem; line-height: 1.18; letter-spacing: -.035em; color: #fff; }
+.bank-auth-pitch h1 { font-size: clamp(1.35rem, 1.05rem + 1.35vw, 1.85rem); line-height: 1.18; letter-spacing: -.035em; color: #fff; }
 .bank-auth-pitch p { margin-top: 10px; color: #cbd5e1; font-size: .92rem; line-height: 1.55; }
 .bank-auth-features { display: flex; flex-direction: column; gap: 12px; }
 .bank-auth-features li {
@@ -574,7 +742,7 @@ html[data-reduce-motion="true"] *, html[data-reduce-motion="true"] *::before, ht
 }
 .segmented button.on { background: var(--surface); color: var(--text); box-shadow: var(--shadow-xs); }
 .auth-form { display: flex; flex-direction: column; gap: 14px; }
-.auth-form h2 { font-size: 1.35rem; }
+.auth-form h2 { font-size: clamp(1.1rem, 0.98rem + 0.6vw, 1.35rem); }
 .auth-form .muted { margin-top: 4px; }
 .field { display: flex; flex-direction: column; gap: 5px; font-size: .82rem; font-weight: 600; color: var(--muted); }
 .field-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
@@ -595,12 +763,12 @@ html[data-reduce-motion="true"] *, html[data-reduce-motion="true"] *::before, ht
 .bank-upi-shortcut a:hover { text-decoration: underline; }
 
 /* ---------- Bank Portal: Logged-in Dashboard ---------- */
-.bank-portal { min-height: 100dvh; background: var(--bg); }
+.bank-portal { min-height: 100dvh; max-width: 100%; overflow-x: clip; background: var(--bg); }
 .bank-topbar {
   position: sticky;
   top: 0;
   z-index: 10;
-  background: color-mix(in srgb, var(--surface) 97%, transparent);
+  background: var(--surface);
   border-bottom: 1px solid var(--border);
 }
 .bank-topbar-inner {
@@ -629,7 +797,8 @@ html[data-reduce-motion="true"] *, html[data-reduce-motion="true"] *::before, ht
 .topbar-cta:hover { background: var(--primary-hover); }
 .sm-btn { padding: 7px 12px; font-size: .82rem; }
 
-main.bank-wide { max-width: 1180px; padding: 24px 20px 56px; display: flex; flex-direction: column; gap: 20px; }
+main.bank-wide { max-width: 1180px; width: 100%; min-width: 0; padding: 24px 20px 56px; display: flex; flex-direction: column; gap: 20px; }
+main.bank-wide > * { min-width: 0; max-width: 100%; }
 
 .bank-hero-band { display: grid; grid-template-columns: 1fr; gap: 16px; }
 .bank-welcome { margin: 0; min-height: 148px; justify-content: center; gap: 6px; }
@@ -647,7 +816,7 @@ main.bank-wide { max-width: 1180px; padding: 24px 20px 56px; display: flex; flex
   box-shadow: var(--shadow-xs);
 }
 .bank-kpi small { display: block; color: var(--muted); font-size: .76rem; font-weight: 500; }
-.bank-kpi b { font-family: var(--font-display); font-size: 1.15rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.bank-kpi b { font-family: var(--font-display); font-size: clamp(0.95rem, 0.86rem + 0.45vw, 1.15rem); font-weight: 700; font-variant-numeric: tabular-nums; }
 .kpi-icon { display: grid; place-items: center; width: 40px; height: 40px; border-radius: var(--radius-md); flex: none; }
 .kpi-icon svg { width: 19px; height: 19px; }
 
@@ -783,9 +952,13 @@ main.bank-wide { max-width: 1180px; padding: 24px 20px 56px; display: flex; flex
   .bank-auth-brand { gap: 16px; }
   .bank-auth-pitch h1 { font-size: 1.5rem; }
   .bank-topbar-inner { padding: 10px 14px; }
-  .bank-topbar-actions { width: 100%; display: grid; grid-template-columns: 1fr auto auto; }
-  .bank-topbar-actions .topbar-cta { justify-content: center; }
-  main.bank-wide { padding: 16px 14px 36px; gap: 16px; }
+  .bank-topbar-actions { width: 100%; display: flex; flex-wrap: wrap; gap: 6px; }
+  .bank-topbar-actions .topbar-cta { flex: 1 1 auto; justify-content: center; }
+  main.bank-wide { padding: 16px 12px 36px; gap: 14px; }
+  .card { padding: 15px; }
+  .bar { flex-wrap: wrap; }
+  .inline-search { flex-direction: column; align-items: stretch; }
+  .ops-detail { padding: 12px; }
   .bank-tabs { margin: 0 -2px; }
   .bank-tabs button { padding: 10px 11px; font-size: .83rem; }
   .bank-kpis { grid-template-columns: 1fr; }
@@ -799,8 +972,8 @@ main.bank-wide { max-width: 1180px; padding: 24px 20px 56px; display: flex; flex
 .tone-sky    { background: var(--tone-sky-bg);    color: var(--tone-sky-fg); }
 
 /* Staff operations, transaction timeline, adjustments & demo simulator */
-.inline-search { display: flex; gap: 10px; align-items: center; }
-.inline-search input { flex: 1; }
+.inline-search { display: flex; gap: 10px; align-items: center; min-width: 0; max-width: 100%; }
+.inline-search input { flex: 1; min-width: 0; }
 .filter-pills { display: flex; flex-wrap: wrap; gap: 8px; }
 .filter-pills button.chip {
   padding: 6px 13px;
@@ -822,10 +995,13 @@ main.bank-wide { max-width: 1180px; padding: 24px 20px 56px; display: flex; flex
   display: flex;
   flex-direction: column;
   gap: 10px;
+  min-width: 0;
+  max-width: 100%;
   padding: 16px;
   border-radius: var(--radius-md);
   background: var(--surface-2);
   border: 1px solid var(--border-strong);
+  overflow-wrap: anywhere;
 }
 .ops-kv {
   display: grid;
@@ -855,6 +1031,234 @@ main.bank-wide { max-width: 1180px; padding: 24px 20px 56px; display: flex; flex
 .sim-toggle small { font-size: .78rem; }
 .sim-toggle.compact { padding: 7px 10px; align-items: center; }
 .sim-toggle.compact input[type="checkbox"] { margin-top: 0; }
-.route-pill { display: inline-block; margin-left: 6px; padding: 2px 7px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--border); font-size: .7rem; color: var(--muted); }
+.route-pill { display: inline-flex; align-items: center; margin-left: 0; padding: 2px 7px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--border); font-size: .68rem; font-weight: 600; color: var(--muted); white-space: nowrap; }
 .bank-balance-cards, .breaker-strip { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; }
 .bank-sim-card { display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: var(--radius-md); background: var(--surface); border: 1px solid var(--border); }
+
+/* ---------- Employee Transactions Table (desktop + tablet + mobile) ---------- */
+.txn-head-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.txn-count-pill {
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  font-size: .74rem;
+  font-weight: 600;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.txn-search-row {
+  flex-direction: row !important;
+  align-items: center !important;
+  gap: 8px;
+}
+.txn-search-row button {
+  flex: none;
+  white-space: nowrap;
+}
+.txn-filters {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 7px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+  scrollbar-width: none;
+}
+.txn-filters::-webkit-scrollbar { display: none; }
+.txn-filters button.chip {
+  flex: none;
+  white-space: nowrap;
+  padding: 6px 13px;
+  font-size: .78rem;
+}
+@media (min-width: 780px) {
+  .txn-filters {
+    flex-wrap: wrap;
+    overflow-x: visible;
+  }
+}
+
+.txn-table-wrap .txn-table th,
+.txn-table-wrap .txn-table td {
+  padding: 13px 12px;
+  vertical-align: top;
+}
+.txn-table-wrap .txn-table th.num-col,
+.txn-table-wrap .txn-table td.num-col,
+.txn-table-wrap .txn-table th.action-col,
+.txn-table-wrap .txn-table td.action-col {
+  text-align: right;
+  white-space: nowrap;
+}
+.txn-table-wrap .txn-table td .badge {
+  margin-left: 0;
+}
+.txn-id-cell b {
+  display: block;
+  font-size: .77rem;
+  font-weight: 600;
+  color: var(--text);
+  letter-spacing: -.01em;
+}
+.txn-id-cell small {
+  display: block;
+  margin-top: 3px;
+  font-size: .69rem;
+  color: var(--muted);
+}
+.txn-parties-cell {
+  min-width: 200px;
+  max-width: 310px;
+  white-space: normal;
+}
+.txn-parties-line {
+  display: block;
+  font-size: .82rem;
+  font-weight: 500;
+  line-height: 1.38;
+  color: var(--text);
+  overflow-wrap: break-word;
+}
+.txn-parties-cell .route-pill {
+  margin-top: 5px;
+}
+.txn-amount-cell {
+  font-family: var(--font-display);
+  font-size: .88rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+.txn-state-cell {
+  min-width: 150px;
+}
+.txn-flags-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  margin-top: 6px;
+}
+.txn-flags-row .badge {
+  font-size: .67rem;
+  padding: 2px 8px;
+}
+.flag-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--muted);
+  font-size: .67rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.txn-date-cell {
+  white-space: nowrap;
+}
+.txn-date-cell span {
+  display: block;
+  font-size: .79rem;
+  font-weight: 500;
+  color: var(--text);
+}
+.txn-date-cell small {
+  display: block;
+  margin-top: 2px;
+  font-size: .7rem;
+  color: var(--muted);
+}
+
+/* Switch 6-column Transactions table cleanly into stacked cards below 920px container width (fixes 960px laptop squish) */
+@container data-table (width < 920px) {
+  .txn-table-wrap {
+    background: transparent;
+    border: 0;
+    border-radius: 0;
+    overflow: visible;
+  }
+  .txn-table-wrap .txn-table,
+  .txn-table-wrap .txn-table tbody,
+  .txn-table-wrap .txn-table tr,
+  .txn-table-wrap .txn-table td {
+    display: block;
+    width: 100%;
+    max-width: none;
+    min-width: 0;
+  }
+  .txn-table-wrap .txn-table thead {
+    display: none;
+  }
+  .txn-table-wrap .txn-table tbody {
+    display: grid;
+    gap: 10px;
+  }
+  .txn-table-wrap .txn-table tbody tr {
+    display: grid;
+    gap: 9px;
+    padding: 14px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--surface);
+    box-shadow: var(--shadow-xs);
+  }
+  .txn-table-wrap .txn-table tbody td {
+    display: grid;
+    grid-template-columns: minmax(92px, 32%) minmax(0, 1fr);
+    column-gap: 12px;
+    row-gap: 3px;
+    align-items: start;
+    padding: 0;
+    border: 0;
+    text-align: right;
+    white-space: normal;
+  }
+  .txn-table-wrap .txn-table tbody td::before {
+    content: attr(data-label);
+    grid-column: 1;
+    grid-row: 1 / span 6;
+    font-size: .69rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: .04em;
+    color: var(--muted);
+    text-align: left;
+    padding-top: 2px;
+  }
+  .txn-table-wrap .txn-table tbody td > * {
+    grid-column: 2;
+    justify-self: end;
+    max-width: 100%;
+  }
+  .txn-table-wrap .txn-table tbody td .txn-flags-row {
+    justify-content: flex-end;
+    margin-top: 4px;
+  }
+  .txn-table-wrap .txn-table tbody td.txn-action-cell {
+    display: flex;
+    justify-content: flex-end;
+    padding-top: 10px;
+    margin-top: 2px;
+    border-top: 1px solid var(--border);
+  }
+  .txn-table-wrap .txn-table tbody td.txn-action-cell::before {
+    display: none;
+  }
+  .txn-table-wrap .txn-table tbody td.txn-action-cell button {
+    min-width: 96px;
+  }
+  .txn-table-wrap .txn-table tbody td[data-colspan="true"] {
+    display: block;
+    text-align: center;
+    padding: 10px 0;
+  }
+  .txn-table-wrap .txn-table tbody td[data-colspan="true"]::before {
+    display: none;
+  }
+}

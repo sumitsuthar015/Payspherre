@@ -4,6 +4,7 @@ import { api, rupees, useRun, formData, newRequestId } from '../lib/ui.jsx';
 import { cachedFetch } from '../lib/cache.js';
 import Icon from '../components/Icon.jsx';
 import PinPad from '../components/PinPad.jsx';
+import PaymentSuccess from '../components/PaymentSuccess.jsx';
 
 // "preset" comes from the bills screen and skips the steps already chosen there
 export default function Bill({ token, type, preset, accounts, logout, close }) {
@@ -51,6 +52,18 @@ export default function Bill({ token, type, preset, accounts, logout, close }) {
   const back = () => (preset ? close() : order ? (setOrder(null), setPin('')) : details ? (setDetails(null), setBill(null)) : close());
 
   const acct = order ? accounts.find((a) => a.id === order.accountId) : null;
+
+  if (done?.status === 'success') {
+    return (
+      <PaymentSuccess
+        amountPaise={done.amountPaise}
+        payeeName={done.payeeName || order?.provider || 'Biller'}
+        at={done.createdAt || new Date().toISOString()}
+        autoAdvanceMs={0}
+        onDone={close}
+      />
+    );
+  }
 
   return (
     <div className="pay-screen">

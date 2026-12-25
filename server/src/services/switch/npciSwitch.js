@@ -49,25 +49,45 @@ import {
   recordBankSuccess,
 } from './circuitBreaker.js';
 
-async function logHop(envelope, { responseCode, status, verified = true, latencyMs = 0, summary = '' } = {}) {
+function buildHopDoc(envelope, { responseCode, status, verified = true, latencyMs = 0, summary = '' } = {}, createdAt = undefined) {
+  return {
+    msgId: envelope.msgId,
+    msgType: envelope.msgType,
+    source: envelope.source,
+    target: envelope.target,
+    txnId: envelope.txnId,
+    rrn: envelope.rrn || undefined,
+    responseCode: responseCode || envelope.payload?.responseCode || undefined,
+    status: status || undefined,
+    verified,
+    latencyMs,
+    summary: summary.slice(0, 240) || `${envelope.msgType} ${envelope.source} -> ${envelope.target}`,
+    meta: redactEnvelopeMeta(envelope.payload),
+    ...(createdAt && { createdAt }),
+  };
+}
+
+async function logHop(envelope, opts = {}) {
   try {
-    await ServiceMessageLog.create({
-      msgId: envelope.msgId,
-      msgType: envelope.msgType,
-      source: envelope.source,
-      target: envelope.target,
-      txnId: envelope.txnId,
-      rrn: envelope.rrn || undefined,
-      responseCode: responseCode || envelope.payload?.responseCode || undefined,
-      status: status || undefined,
-      verified,
-      latencyMs,
-      summary: summary.slice(0, 240) || `${envelope.msgType} ${envelope.source} -> ${envelope.target}`,
-      meta: redactEnvelopeMeta(envelope.payload),
-    });
+    await ServiceMessageLog.create(buildHopDoc(envelope, opts));
   } catch (err) {
     // Duplicate msgId is expected only on replay checks; never break payment state on log write error
     if (err.code !== 11000) console.error('ServiceMessageLog error:', err.message);
+  }
+}
+
+// Buffers inter-service hop logs during a payment and persists them in ONE ordered insertMany round trip
+async function flushHopBuffer(hops) {
+  if (!hops.length) return;
+  const baseMs = Date.now();
+  const docs = hops.map((h, idx) => buildHopDoc(h.envelope, h.opts, new Date(baseMs + idx)));
+  try {
+    await ServiceMessageLog.insertMany(docs, { ordered: false });
+  } catch (err) {
+    // Ignore duplicate msgId errors on replay; log anything else without corrupting payment state
+    if (err.code !== 11000 && !err.writeErrors?.every((we) => we.code === 11000)) {
+      console.error('ServiceMessageLog batch error:', err.message);
+    }
   }
 }
 
@@ -201,16 +221,22 @@ function serializePayment(p, extra = {}) {
 
 export async function handleReqPay(reqEnv) {
   const startedAll = Date.now();
+  const hopBuffer = [];
+  const queueHop = (envelope, opts = {}) => { hopBuffer.push({ envelope, opts }); };
+
   const sigCheck = verifyEnvelope(reqEnv, {
     expectedSource: SERVICE_IDS.PAYER_PSP,
     expectedTarget: SERVICE_IDS.NPCI_SWITCH,
   });
-  await logHop(reqEnv, {
+  queueHop(reqEnv, {
     verified: sigCheck.ok,
     status: sigCheck.ok ? 'RECEIVED' : 'BAD_SIG',
     summary: sigCheck.ok ? 'ReqPay accepted by Demo NPCI Switch' : sigCheck.error,
   });
-  if (!sigCheck.ok) throw new HttpError(401, sigCheck.error);
+  if (!sigCheck.ok) {
+    await flushHopBuffer(hopBuffer);
+    throw new HttpError(401, sigCheck.error);
+  }
 
   const { idempotencyKey, payload } = reqEnv;
   const { payerId, accountId, to, amountPaise, note = '', qrRef, pin } = payload;
@@ -222,7 +248,8 @@ export async function handleReqPay(reqEnv) {
   const earlier = await Payment.findOne({ payer: payerId, requestId: idempotencyKey });
   if (earlier) {
     const resp = signRespPay(reqEnv, { ...serializePayment(earlier), replayed: true });
-    await logHop(resp, { responseCode: earlier.responseCode, status: earlier.state, summary: 'Idempotent replay returned' });
+    queueHop(resp, { responseCode: earlier.responseCode, status: earlier.state, summary: 'Idempotent replay returned' });
+    await flushHopBuffer(hopBuffer);
     return resp;
   }
 
@@ -241,9 +268,10 @@ export async function handleReqPay(reqEnv) {
     throw new HttpError(404, 'Account is not linked');
   }
 
-  const [isBlocked, risk] = await Promise.all([
+  const [isBlocked, risk, dailyLimitResult] = await Promise.all([
     BlockedPayee.exists({ owner: payerId, blockedCustomer: payeeProfile.customer }),
     assessPaymentRisk(payerId, payeeProfile.customer, amountPaise),
+    checkDailyLimit(payerId, amountPaise).then(() => null, (err) => err),
   ]);
   if (isBlocked) {
     throw new HttpError(403, 'You have blocked this payee. Unblock them in Profile to pay.');
@@ -309,22 +337,22 @@ export async function handleReqPay(reqEnv) {
       responseCode: RESPONSE_CODES.ACCOUNT_INACTIVE,
     });
     const resp = signRespPay(reqEnv, serializePayment(failed.payment));
-    await logHop(resp, { responseCode: RESPONSE_CODES.ACCOUNT_INACTIVE, status: 'FAILED', latencyMs: Date.now() - startedAll });
+    queueHop(resp, { responseCode: RESPONSE_CODES.ACCOUNT_INACTIVE, status: 'FAILED', latencyMs: Date.now() - startedAll });
+    await flushHopBuffer(hopBuffer);
     return resp;
   }
 
-  // Daily limit check (counts committed + pending debits)
-  try {
-    await checkDailyLimit(payerId, amountPaise);
-  } catch (err) {
+  // Daily limit check (already computed in parallel with block & risk checks)
+  if (dailyLimitResult) {
     const failed = await recordPreDebitFailure({
       paymentRecord: paymentBase,
       switchRecord: switchBase,
-      reason: err.message,
+      reason: dailyLimitResult.message,
       responseCode: RESPONSE_CODES.DEBIT_FAILED,
     });
     const resp = signRespPay(reqEnv, serializePayment(failed.payment));
-    await logHop(resp, { responseCode: RESPONSE_CODES.DEBIT_FAILED, status: 'FAILED', latencyMs: Date.now() - startedAll });
+    queueHop(resp, { responseCode: RESPONSE_CODES.DEBIT_FAILED, status: 'FAILED', latencyMs: Date.now() - startedAll });
+    await flushHopBuffer(hopBuffer);
     return resp;
   }
 
@@ -379,26 +407,30 @@ export async function handleReqPay(reqEnv) {
     }
   }
 
-  // Reserve SwitchTransaction + Payment in INITIATED state (unique indexes prevent concurrent duplicate execution)
+  // Reserve SwitchTransaction + Payment in INITIATED state in parallel (unique indexes prevent concurrent duplicates)
   let payment;
   let switchTxn;
   try {
-    switchTxn = await SwitchTransaction.create({ ...switchBase, state: PAYMENT_STATES.INITIATED, responseCode: RESPONSE_CODES.PENDING });
-    payment = await Payment.create({
-      ...paymentBase,
-      state: PAYMENT_STATES.INITIATED,
-      status: 'pending',
-      responseCode: RESPONSE_CODES.PENDING,
-    });
+    [switchTxn, payment] = await Promise.all([
+      SwitchTransaction.create({ ...switchBase, state: PAYMENT_STATES.INITIATED, responseCode: RESPONSE_CODES.PENDING }),
+      Payment.create({
+        ...paymentBase,
+        state: PAYMENT_STATES.INITIATED,
+        status: 'pending',
+        responseCode: RESPONSE_CODES.PENDING,
+      }),
+    ]);
   } catch (err) {
     if (claimedDynamicQrId) {
       await QrCode.updateOne({ _id: claimedDynamicQrId, usedByTxnId: txnId }, { $set: { status: 'ACTIVE' }, $unset: { usedAt: 1, usedByTxnId: 1 } }).catch(() => {});
     }
     if (err.code === 11000) {
+      await SwitchTransaction.deleteOne({ txnId, state: PAYMENT_STATES.INITIATED }).catch(() => {});
       const existing = await Payment.findOne({ payer: payerId, requestId: idempotencyKey });
       if (existing) {
         const resp = signRespPay(reqEnv, { ...serializePayment(existing), replayed: true });
-        await logHop(resp, { responseCode: existing.responseCode, status: existing.state, summary: 'Concurrent duplicate collapsed' });
+        queueHop(resp, { responseCode: existing.responseCode, status: existing.state, summary: 'Concurrent duplicate collapsed' });
+        await flushHopBuffer(hopBuffer);
         return resp;
       }
     }
@@ -416,12 +448,12 @@ export async function handleReqPay(reqEnv) {
     idempotencyKey,
     payload: { customerId: payerId, accountId, amountPaise, note: `UPI to ${payeeCustomer.name}`, pin },
   });
-  await logHop(reqDebit, { status: 'SENT', summary: `Debit request routed to ${remitterBankCode}` });
+  queueHop(reqDebit, { status: 'SENT', summary: `Debit request routed to ${remitterBankCode}` });
 
   const tDebit = Date.now();
   const respDebit = await remitterNode.handleReqDebit(reqDebit);
   const debitSig = verifyEnvelope(respDebit, { expectedSource: remitterBankCode, expectedTarget: SERVICE_IDS.NPCI_SWITCH });
-  await logHop(respDebit, {
+  queueHop(respDebit, {
     verified: debitSig.ok,
     responseCode: respDebit.payload?.responseCode,
     status: respDebit.payload?.ok ? 'DEBITED' : 'FAILED',
@@ -437,10 +469,6 @@ export async function handleReqPay(reqEnv) {
     }
     // Wrong PIN / PIN lock rejects before any payment is recorded so the user can retry with the same idempotency key
     if (debitSig.ok && failCode === RESPONSE_CODES.INVALID_PIN && respDebit.payload?.httpStatus) {
-      await Promise.all([
-        SwitchTransaction.deleteOne({ _id: switchTxn._id, state: PAYMENT_STATES.INITIATED }),
-        Payment.deleteOne({ _id: payment._id, state: PAYMENT_STATES.INITIATED }),
-      ]);
       const resp = signRespPay(reqEnv, {
         txnId,
         switchRefId,
@@ -454,10 +482,47 @@ export async function handleReqPay(reqEnv) {
         reason: failReason,
         httpStatus: respDebit.payload.httpStatus,
       });
-      await logHop(resp, { responseCode: failCode, status: 'FAILED', latencyMs: Date.now() - startedAll, summary: failReason });
+      queueHop(resp, { responseCode: failCode, status: 'FAILED', latencyMs: Date.now() - startedAll, summary: failReason });
+      await Promise.all([
+        SwitchTransaction.deleteOne({ _id: switchTxn._id, state: PAYMENT_STATES.INITIATED }),
+        Payment.deleteOne({ _id: payment._id, state: PAYMENT_STATES.INITIATED }),
+        flushHopBuffer(hopBuffer),
+      ]);
       return resp;
     }
-    await recordPaymentEvent({
+    const [, , failedPay] = await Promise.all([
+      recordPaymentEvent({
+        payment: payment._id,
+        txnId,
+        fromState: null,
+        toState: PAYMENT_STATES.INITIATED,
+        actorType: 'customer',
+        actorId: payerId,
+        meta: { switchRefId, route: `${remitterBankCode}->${beneficiaryBankCode}` },
+      }),
+      SwitchTransaction.updateOne({ _id: switchTxn._id }, { $set: { state: PAYMENT_STATES.FAILED, responseCode: failCode, reason: failReason } }),
+      transitionPayment({
+        paymentId: payment._id,
+        txnId,
+        fromState: PAYMENT_STATES.INITIATED,
+        toState: PAYMENT_STATES.FAILED,
+        set: { responseCode: failCode },
+        actorType: 'system',
+        reason: failReason,
+      }),
+    ]);
+    const resp = signRespPay(reqEnv, {
+      ...serializePayment(failedPay),
+      ...(respDebit.payload?.httpStatus && { httpStatus: respDebit.payload.httpStatus }),
+    });
+    queueHop(resp, { responseCode: failCode, status: 'FAILED', latencyMs: Date.now() - startedAll });
+    await flushHopBuffer(hopBuffer);
+    return resp;
+  }
+
+  // Advance Switch & Payment to DEBITED in parallel (3 independent collections)
+  const [, , debitedPay] = await Promise.all([
+    recordPaymentEvent({
       payment: payment._id,
       txnId,
       fromState: null,
@@ -465,60 +530,33 @@ export async function handleReqPay(reqEnv) {
       actorType: 'customer',
       actorId: payerId,
       meta: { switchRefId, route: `${remitterBankCode}->${beneficiaryBankCode}` },
-    });
-    await SwitchTransaction.updateOne({ _id: switchTxn._id }, { $set: { state: PAYMENT_STATES.FAILED, responseCode: failCode, reason: failReason } });
-    const failedPay = await transitionPayment({
+    }),
+    SwitchTransaction.updateOne(
+      { _id: switchTxn._id },
+      {
+        $set: {
+          state: PAYMENT_STATES.DEBITED,
+          responseCode: RESPONSE_CODES.PENDING,
+          debitBankRefId: respDebit.payload.bankRefId,
+          debitUtr: respDebit.payload.utr,
+        },
+      },
+    ),
+    transitionPayment({
       paymentId: payment._id,
       txnId,
       fromState: PAYMENT_STATES.INITIATED,
-      toState: PAYMENT_STATES.FAILED,
-      set: { responseCode: failCode },
-      actorType: 'system',
-      reason: failReason,
-    });
-    const resp = signRespPay(reqEnv, {
-      ...serializePayment(failedPay),
-      ...(respDebit.payload?.httpStatus && { httpStatus: respDebit.payload.httpStatus }),
-    });
-    await logHop(resp, { responseCode: failCode, status: 'FAILED', latencyMs: Date.now() - startedAll });
-    return resp;
-  }
-
-  // Advance Switch & Payment to DEBITED (append INITIATED event now that debit reservation is committed)
-  await recordPaymentEvent({
-    payment: payment._id,
-    txnId,
-    fromState: null,
-    toState: PAYMENT_STATES.INITIATED,
-    actorType: 'customer',
-    actorId: payerId,
-    meta: { switchRefId, route: `${remitterBankCode}->${beneficiaryBankCode}` },
-  });
-  await SwitchTransaction.updateOne(
-    { _id: switchTxn._id },
-    {
-      $set: {
-        state: PAYMENT_STATES.DEBITED,
+      toState: PAYMENT_STATES.DEBITED,
+      set: {
+        debitJournalId: respDebit.payload.journalId,
+        bankRefId: respDebit.payload.bankRefId,
+        utr: respDebit.payload.utr,
         responseCode: RESPONSE_CODES.PENDING,
-        debitBankRefId: respDebit.payload.bankRefId,
-        debitUtr: respDebit.payload.utr,
       },
-    },
-  );
-  const debitedPay = await transitionPayment({
-    paymentId: payment._id,
-    txnId,
-    fromState: PAYMENT_STATES.INITIATED,
-    toState: PAYMENT_STATES.DEBITED,
-    set: {
-      debitJournalId: respDebit.payload.journalId,
-      bankRefId: respDebit.payload.bankRefId,
-      utr: respDebit.payload.utr,
-      responseCode: RESPONSE_CODES.PENDING,
-    },
-    actorType: 'system',
-    meta: { bankCode: remitterBankCode, journalId: respDebit.payload.journalId },
-  });
+      actorType: 'system',
+      meta: { bankCode: remitterBankCode, journalId: respDebit.payload.journalId },
+    }),
+  ]);
 
   // HOP 2: Switch -> Beneficiary Bank (guarded by per-bank circuit breaker so outages fail fast to CREDIT_PENDING)
   const beneficiaryNode = getBankNode(beneficiaryBankCode);
@@ -536,7 +574,7 @@ export async function handleReqPay(reqEnv) {
   let respCredit;
   let creditSig = { ok: false };
   if (!canAttemptBank(beneficiaryBankCode)) {
-    await logHop(reqCredit, {
+    queueHop(reqCredit, {
       verified: true,
       responseCode: RESPONSE_CODES.PENDING,
       status: 'CIRCUIT_OPEN',
@@ -551,11 +589,11 @@ export async function handleReqPay(reqEnv) {
       },
     };
   } else {
-    await logHop(reqCredit, { status: 'SENT', summary: `Credit request routed to ${beneficiaryBankCode}` });
+    queueHop(reqCredit, { status: 'SENT', summary: `Credit request routed to ${beneficiaryBankCode}` });
     try {
       respCredit = await beneficiaryNode.handleReqCredit(reqCredit);
       creditSig = verifyEnvelope(respCredit, { expectedSource: beneficiaryBankCode, expectedTarget: SERVICE_IDS.NPCI_SWITCH });
-      await logHop(respCredit, {
+      queueHop(respCredit, {
         verified: creditSig.ok,
         responseCode: respCredit.payload?.responseCode,
         status: respCredit.payload?.ok ? 'CREDITED' : 'PENDING',
@@ -574,65 +612,73 @@ export async function handleReqPay(reqEnv) {
   }
 
   if (creditSig.ok && respCredit.payload?.ok) {
-    await SwitchTransaction.updateOne(
-      { _id: switchTxn._id },
-      {
-        $set: {
-          state: PAYMENT_STATES.SUCCESS,
-          responseCode: RESPONSE_CODES.SUCCESS,
-          creditBankRefId: respCredit.payload.bankRefId,
-          creditUtr: respCredit.payload.utr,
-          creditAttempts: 1,
+    const [, completed] = await Promise.all([
+      SwitchTransaction.updateOne(
+        { _id: switchTxn._id },
+        {
+          $set: {
+            state: PAYMENT_STATES.SUCCESS,
+            responseCode: RESPONSE_CODES.SUCCESS,
+            creditBankRefId: respCredit.payload.bankRefId,
+            creditUtr: respCredit.payload.utr,
+            creditAttempts: 1,
+          },
         },
-      },
-    );
-    await transitionPayment({
-      paymentId: debitedPay._id,
-      txnId,
-      fromState: PAYMENT_STATES.DEBITED,
-      toState: PAYMENT_STATES.CREDITED,
-      set: { creditJournalId: respCredit.payload.journalId, creditAttempts: 1 },
-      actorType: 'system',
-      meta: { bankCode: beneficiaryBankCode, journalId: respCredit.payload.journalId },
-    });
-    const completed = await transitionPayment({
-      paymentId: debitedPay._id,
-      txnId,
-      fromState: PAYMENT_STATES.CREDITED,
-      toState: PAYMENT_STATES.SUCCESS,
-      set: { responseCode: RESPONSE_CODES.SUCCESS },
-      actorType: 'system',
-    });
-    await Notification.create({
-      user: payeeProfile.customer,
-      actor: payerId,
-      type: 'payment',
-      title: isMerchantPayment ? 'Payment confirmed' : 'Money received',
-      body: `Server confirmed: Rs ${(amountPaise / 100).toFixed(2)} received from ${payerCustomer.name} (${txnId}, RRN ${rrn}, ${remitterBankCode} → ${beneficiaryBankCode})`,
-      payment: completed._id,
-    });
+      ),
+      (async () => {
+        await transitionPayment({
+          paymentId: debitedPay._id,
+          txnId,
+          fromState: PAYMENT_STATES.DEBITED,
+          toState: PAYMENT_STATES.CREDITED,
+          set: { creditJournalId: respCredit.payload.journalId, creditAttempts: 1 },
+          actorType: 'system',
+          meta: { bankCode: beneficiaryBankCode, journalId: respCredit.payload.journalId },
+        });
+        return transitionPayment({
+          paymentId: debitedPay._id,
+          txnId,
+          fromState: PAYMENT_STATES.CREDITED,
+          toState: PAYMENT_STATES.SUCCESS,
+          set: { responseCode: RESPONSE_CODES.SUCCESS },
+          actorType: 'system',
+        });
+      })(),
+      Notification.create({
+        user: payeeProfile.customer,
+        actor: payerId,
+        type: 'payment',
+        title: isMerchantPayment ? 'Payment confirmed' : 'Money received',
+        body: `Server confirmed: Rs ${(amountPaise / 100).toFixed(2)} received from ${payerCustomer.name} (${txnId}, RRN ${rrn}, ${remitterBankCode} → ${beneficiaryBankCode})`,
+        payment: payment._id,
+      }),
+    ]);
     const resp = signRespPay(reqEnv, serializePayment(completed));
-    await logHop(resp, { responseCode: RESPONSE_CODES.SUCCESS, status: 'SUCCESS', latencyMs: Date.now() - startedAll });
+    queueHop(resp, { responseCode: RESPONSE_CODES.SUCCESS, status: 'SUCCESS', latencyMs: Date.now() - startedAll });
+    await flushHopBuffer(hopBuffer);
     return resp;
   }
 
   // Money already left remitter bank -> CREDIT_PENDING (never FAILED!)
   const pendingReason = respCredit.payload?.reason || 'Beneficiary bank timed out; verification pending';
-  await SwitchTransaction.updateOne(
-    { _id: switchTxn._id },
-    { $set: { state: PAYMENT_STATES.CREDIT_PENDING, responseCode: RESPONSE_CODES.PENDING, reason: pendingReason, creditAttempts: 1 } },
-  );
-  const pendingPay = await transitionPayment({
-    paymentId: debitedPay._id,
-    txnId,
-    fromState: PAYMENT_STATES.DEBITED,
-    toState: PAYMENT_STATES.CREDIT_PENDING,
-    set: { creditAttempts: 1, responseCode: RESPONSE_CODES.PENDING },
-    actorType: 'system',
-    reason: pendingReason,
-  });
+  const [, pendingPay] = await Promise.all([
+    SwitchTransaction.updateOne(
+      { _id: switchTxn._id },
+      { $set: { state: PAYMENT_STATES.CREDIT_PENDING, responseCode: RESPONSE_CODES.PENDING, reason: pendingReason, creditAttempts: 1 } },
+    ),
+    transitionPayment({
+      paymentId: debitedPay._id,
+      txnId,
+      fromState: PAYMENT_STATES.DEBITED,
+      toState: PAYMENT_STATES.CREDIT_PENDING,
+      set: { creditAttempts: 1, responseCode: RESPONSE_CODES.PENDING },
+      actorType: 'system',
+      reason: pendingReason,
+    }),
+  ]);
   const resp = signRespPay(reqEnv, serializePayment(pendingPay));
-  await logHop(resp, { responseCode: RESPONSE_CODES.PENDING, status: 'CREDIT_PENDING', latencyMs: Date.now() - startedAll });
+  queueHop(resp, { responseCode: RESPONSE_CODES.PENDING, status: 'CREDIT_PENDING', latencyMs: Date.now() - startedAll });
+  await flushHopBuffer(hopBuffer);
   return resp;
 }
 

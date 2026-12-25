@@ -2,11 +2,12 @@ import { Router } from 'express';
 import bcrypt from 'bcryptjs';
 import mongoose from 'mongoose';
 import { Staff, Customer, Account, Ledger, DepositRequest, Payment, AuditLog } from '../models/index.js';
-import { sign, allow, str, HttpError } from '../middleware/auth.js';
+import { sign, allow, str, HttpError, invalidateTokenVersion } from '../middleware/auth.js';
 import { loginLimit } from '../middleware/rateLimit.js';
 import { isValidPaise, parseDob, isAdult } from '../utils/lib.js';
 import { invalidateCache } from '../utils/cache.js';
 import { invalidateUserContainer } from '../services/containers.js';
+import { parsePagination, setPaginationHeaders } from '../utils/pagination.js';
 import * as bankService from '../services/bankService.js';
 
 export const admin = Router();
@@ -26,6 +27,7 @@ admin.post('/login', loginLimit, async (req, res) => {
 
 admin.post('/logout-all', allow('employee', 'manager'), async (req, res) => {
   await Staff.updateOne({ _id: req.user.id }, { $inc: { tokenVersion: 1 } });
+  invalidateTokenVersion(req.user.role, req.user.id);
   res.json({ ok: true });
 });
 
@@ -128,6 +130,7 @@ admin.post('/customers/:id/update', allow('manager'), async (req, res) => {
     if (mobileChanged || emailChanged) {
       customer.tokenVersion = (customer.tokenVersion ?? 0) + 1;
       if (emailChanged) customer.appPinVersion = (customer.appPinVersion ?? 0) + 1;
+      invalidateTokenVersion('customer', customer.id);
     }
     await customer.save({ session });
 
@@ -152,8 +155,14 @@ admin.post('/customers/:id/update', allow('manager'), async (req, res) => {
   res.json({ ok: true });
 });
 
-admin.get('/audit', allow('manager'), async (_req, res) => {
-  res.json(await AuditLog.find().sort({ createdAt: -1 }).limit(200).populate('actor', 'username role').lean());
+admin.get('/audit', allow('manager'), async (req, res) => {
+  const { page, limit, skip } = parsePagination(req.query, { defaultLimit: 50, maxLimit: 200 });
+  const [total, rows] = await Promise.all([
+    AuditLog.countDocuments(),
+    AuditLog.find().sort({ createdAt: -1 }).skip(skip).limit(limit).populate('actor', 'username role').lean(),
+  ]);
+  setPaginationHeaders(res, { page, limit, total, count: rows.length });
+  res.json(rows);
 });
 
 admin.get('/staff', allow('manager'), async (_req, res) => {

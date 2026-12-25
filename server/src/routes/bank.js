@@ -2,7 +2,7 @@ import { Router } from 'express';
 import bcrypt from 'bcryptjs';
 import mongoose from 'mongoose';
 import { Customer, Account, Ledger, FixedDeposit } from '../models/index.js';
-import { sign, allow, str, HttpError } from '../middleware/auth.js';
+import { sign, allow, str, HttpError, invalidateTokenVersion } from '../middleware/auth.js';
 import { loginLimit, attempt } from '../middleware/rateLimit.js';
 import { parseDob, isAdult, BANKS, newCard, newAccountNumber, ifscFor, isValidPaise } from '../utils/lib.js';
 import { issueOtp, verifyOtp } from '../services/otp.js';
@@ -43,6 +43,7 @@ bank.post('/login', loginLimit, async (req, res) => {
 
 bank.post('/logout-all', allow('customer'), async (req, res) => {
   await Customer.updateOne({ _id: req.user.id }, { $inc: { tokenVersion: 1, appPinVersion: 1 } });
+  invalidateTokenVersion('customer', req.user.id);
   res.json({ ok: true });
 });
 
@@ -128,6 +129,7 @@ bank.post('/email', allow('customer'), async (req, res) => {
   customer.tokenVersion = (customer.tokenVersion ?? 0) + 1;
   customer.appPinVersion = (customer.appPinVersion ?? 0) + 1;
   await customer.save();
+  invalidateTokenVersion('customer', req.user.id);
   if (previousEmail && previousEmail !== email) {
     await sendSecurityAlert({
       to: previousEmail,

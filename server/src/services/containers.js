@@ -115,26 +115,20 @@ export async function resolveUserIdByIdentifier(rawIdentifier) {
   const q = typeof rawIdentifier === 'string' ? rawIdentifier.trim() : '';
   if (!q) return null;
 
-  // Email lookup
-  if (q.includes('@')) {
+  // Email lookup only (must include domain dot; UPI IDs are rejected)
+  if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(q)) {
     const email = q.toLowerCase();
-    // Check if it looks like a UPI ID (no dot in domain) vs an email address
-    if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-      const idxKey = emailIndexKey(email);
-      const cachedId = await readRedisString(idxKey);
-      if (cachedId && mongoose.isValidObjectId(cachedId)) return { userId: cachedId, matchedBy: 'email', indexHit: true };
-      const customer = await Customer.findOne({ email }).select('_id').lean();
-      if (!customer) return null;
-      const id = String(customer._id);
-      await writeRedisString(idxKey, id);
-      return { userId: id, matchedBy: 'email', indexHit: false };
-    }
-    const profile = await UpiProfile.findOne({ upiId: email }).select('customer').lean();
-    if (!profile) return null;
-    return { userId: String(profile.customer), matchedBy: 'upiId', indexHit: false };
+    const idxKey = emailIndexKey(email);
+    const cachedId = await readRedisString(idxKey);
+    if (cachedId && mongoose.isValidObjectId(cachedId)) return { userId: cachedId, matchedBy: 'email', indexHit: true };
+    const customer = await Customer.findOne({ email }).select('_id').lean();
+    if (!customer) return null;
+    const id = String(customer._id);
+    await writeRedisString(idxKey, id);
+    return { userId: id, matchedBy: 'email', indexHit: false };
   }
 
-  // 10-digit mobile lookup
+  // 10-digit mobile lookup only
   if (/^\d{10}$/.test(q)) {
     const idxKey = mobileIndexKey(q);
     const cachedId = await readRedisString(idxKey);
@@ -146,10 +140,6 @@ export async function resolveUserIdByIdentifier(rawIdentifier) {
     return { userId: id, matchedBy: 'mobile', indexHit: false };
   }
 
-  // Direct ObjectId lookup
-  if (mongoose.isValidObjectId(q)) {
-    return { userId: q, matchedBy: 'userId', indexHit: false };
-  }
   return null;
 }
 

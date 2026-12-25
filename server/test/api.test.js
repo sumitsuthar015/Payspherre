@@ -298,12 +298,31 @@ test('API payment debits and credits accounts in a database transaction', { skip
   assert.equal(expiredRes.status, 410);
   assert.equal(expiredRes.data.code, 'EXPIRED');
 
-  // Phase 4: collect requests restricted to verified merchants, block payee, wrong-recipient consent, capped idempotent merchant refunds, self-freeze
-  const nonMerchantReq = await request(base, '/upi/requests', {
+  // Phase 4: both friends and verified merchants can send money requests (always labeled "You will PAY"), plus block payee, wrong-recipient consent, capped idempotent merchant refunds, self-freeze
+  const friendReq = await request(base, '/upi/requests', {
     token: receiverUpi.token,
-    body: { to: senderUpi.upiId, amountPaise: 500, note: 'Fake collect' },
+    body: { to: senderUpi.upiId, amountPaise: 500, note: 'Lunch share' },
   });
-  assert.equal(nonMerchantReq.status, 403);
+  assert.equal(friendReq.status, 201);
+  const friendIncoming = await request(base, '/upi/requests', { token: senderUpi.token });
+  const friendItem = friendIncoming.data.find((r) => r.id === friendReq.data.id);
+  assert.equal(friendItem.collectWarning, 'You will PAY');
+  assert.equal(friendItem.verifiedMerchant, false);
+
+  // Sent money request also appears inside both users' chat threads with direction & status
+  const senderChat = await request(base, `/upi/chat/${encodeURIComponent(receiverUpi.upiId)}`, { token: senderUpi.token });
+  assert.equal(senderChat.status, 200);
+  const incomingChatReq = senderChat.data.find((e) => e.kind === 'request' && e.id === friendReq.data.id);
+  assert.ok(incomingChatReq);
+  assert.equal(incomingChatReq.mine, false);
+  assert.equal(incomingChatReq.status, 'pending');
+  assert.equal(incomingChatReq.amountPaise, 500);
+  assert.equal(incomingChatReq.note, 'Lunch share');
+  const receiverChat = await request(base, `/upi/chat/${encodeURIComponent(senderUpi.upiId)}`, { token: receiverUpi.token });
+  const outgoingChatReq = receiverChat.data.find((e) => e.kind === 'request' && e.id === friendReq.data.id);
+  assert.ok(outgoingChatReq);
+  assert.equal(outgoingChatReq.mine, true);
+  assert.equal(outgoingChatReq.status, 'pending');
 
   // Promote receiver to verified merchant to test collect + partial/concurrent refunds
   await Customer.updateOne({ mobile: receiver.mobile }, { $set: { isMerchant: true, merchantVerified: true, merchantCode: '5812' } });

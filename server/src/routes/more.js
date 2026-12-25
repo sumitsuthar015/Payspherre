@@ -84,13 +84,15 @@ more.post('/statement', allow('upi'), async (req, res) => {
 });
 
 export async function loadPeople(me) {
-  const [payments, messages] = await Promise.all([
+  const [payments, messages, requests] = await Promise.all([
     Payment.find({ status: 'success', self: { $ne: true }, payee: { $exists: true }, $or: [{ payer: me }, { payee: me }] }).sort({ createdAt: -1 }).limit(100).lean(),
     Message.find({ $or: [{ from: me }, { to: me }] }).sort({ createdAt: -1 }).limit(100).lean(),
+    MoneyRequest.find({ $or: [{ from: me }, { to: me }] }).sort({ createdAt: -1 }).limit(100).lean(),
   ]);
   const contacts = [
     ...payments.map((p) => ({ id: String(String(p.payer) === me ? p.payee : p.payer), at: p.createdAt })),
     ...messages.map((m) => ({ id: String(String(m.from) === me ? m.to : m.from), at: m.createdAt })),
+    ...requests.map((r) => ({ id: String(String(r.from) === me ? r.to : r.from), at: r.createdAt })),
   ].sort((a, b) => b.at - a.at);
   const ids = [...new Set(contacts.map((c) => c.id))];
   const [profiles, customers] = ids.length ? await Promise.all([
@@ -122,13 +124,44 @@ async function findPeer(upiId, myId) {
 more.get('/chat/:upiId', allow('upi'), async (req, res) => {
   const me = req.user.id;
   const peer = await findPeer(req.params.upiId, me);
-  const [messages, payments] = await Promise.all([
+  const [messages, payments, requests, peerCustomer] = await Promise.all([
     Message.find({ $or: [{ from: me, to: peer }, { from: peer, to: me }] }).sort({ createdAt: -1 }).limit(50),
     Payment.find({ status: 'success', $or: [{ payer: me, payee: peer }, { payer: peer, payee: me }] }).sort({ createdAt: -1 }).limit(50),
+    MoneyRequest.find({ $or: [{ from: me, to: peer }, { from: peer, to: me }] }).sort({ createdAt: -1 }).limit(50),
+    Customer.findById(peer).select('isMerchant merchantVerified merchantCode').lean(),
   ]);
   res.json([
-    ...messages.map((m) => ({ id: m.id, at: m.createdAt, mine: String(m.from) === me, text: m.text })),
-    ...payments.map((p) => ({ id: p.id, at: p.createdAt, mine: String(p.payer) === me, amountPaise: p.amountPaise })),
+    ...messages.map((m) => ({ id: m.id, kind: 'message', at: m.createdAt, mine: String(m.from) === me, text: m.text })),
+    ...payments.map((p) => {
+      const mine = String(p.payer) === me;
+      return {
+        id: p.id,
+        kind: 'payment',
+        txnId: p.txnId || '',
+        at: p.createdAt,
+        mine,
+        amountPaise: p.amountPaise,
+        note: p.note || '',
+        status: p.status || 'success',
+        rewardEligible: mine && (p.status || 'success') === 'success' && !p.self && p.amountPaise >= 10_000,
+        rewardPaise: mine ? (p.rewardPaise ?? null) : null,
+      };
+    }),
+    ...requests.map((r) => {
+      const outgoing = String(r.from) === me;
+      return {
+        id: r.id,
+        kind: 'request',
+        at: r.createdAt,
+        mine: outgoing,
+        amountPaise: r.amountPaise,
+        note: r.note || '',
+        splitGroup: r.splitGroup || null,
+        status: r.status || 'pending',
+        verifiedMerchant: !outgoing && Boolean(peerCustomer?.isMerchant && peerCustomer?.merchantVerified),
+        mcc: !outgoing ? (peerCustomer?.merchantCode || null) : null,
+      };
+    }),
   ].sort((a, b) => a.at - b.at));
 });
 
@@ -145,13 +178,11 @@ more.post('/chat/:upiId', allow('upi'), async (req, res) => {
 more.post('/requests', allow('upi'), async (req, res) => {
   await attempt(`request:${req.user.id}`, 30);
   const requester = await bankService.getCustomer(req.user.id);
-  if (!requester?.isMerchant || !requester?.merchantVerified) {
-    throw new HttpError(403, 'Collect requests are allowed from verified merchants only. Use Split bill for friends.');
-  }
+  const isVerifiedMerchant = Boolean(requester?.isMerchant && requester?.merchantVerified);
   const upiId = str(req.body.to, 'to').toLowerCase();
   const to = await findPeer(upiId, req.user.id);
   if (await BlockedPayee.exists({ owner: to, blockedCustomer: req.user.id })) {
-    throw new HttpError(403, 'Cannot send a collect request to this user');
+    throw new HttpError(403, 'Cannot send a money request to this user');
   }
   const amountPaise = req.body.amountPaise;
   if (!isValidPaise(amountPaise)) throw new HttpError(400, 'Enter an amount of at least Rs 1');
@@ -162,8 +193,8 @@ more.post('/requests', allow('upi'), async (req, res) => {
     user: to,
     actor: req.user.id,
     type: 'request',
-    title: 'Collect request — You will PAY',
-    body: `${requester.name} (verified merchant) requested Rs ${(amountPaise / 100).toFixed(2)}. Approving means You will PAY.`,
+    title: isVerifiedMerchant ? 'Collect request — You will PAY' : 'Money request — You will PAY',
+    body: `${requester.name}${isVerifiedMerchant ? ' (verified merchant)' : ''} requested Rs ${(amountPaise / 100).toFixed(2)}. Approving means You will PAY.`,
     request: request.id,
   });
   res.status(201).json({ id: request.id });

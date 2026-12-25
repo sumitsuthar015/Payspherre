@@ -8,12 +8,14 @@ import {
   Customer,
   Dispute,
   JournalEntry,
+  Notification,
   Payment,
   PaymentEvent,
   ReconciliationRun,
   Refund,
   ServiceMessageLog,
   SwitchTransaction,
+  UnfreezeRequest,
 } from '../models/index.js';
 import { allow, str, HttpError } from '../middleware/auth.js';
 import { isValidPaise } from '../utils/lib.js';
@@ -25,7 +27,9 @@ import { computeInterBankSettlementMatrix } from '../services/switch/recovery.js
 import { getSimulatorState, isSimulatorEnabled, resetSimulator, setSimulatorState } from '../services/simulator.js';
 import { getBreakerSnapshot, resetBreakers } from '../services/switch/circuitBreaker.js';
 import { backgroundQueue } from '../services/jobQueue.js';
-import { getBankContainer, getUserContainer } from '../services/containers.js';
+import { getBankContainer, getUserContainer, invalidateUserContainer } from '../services/containers.js';
+import { getLatencyMetrics } from '../middleware/observability.js';
+import { parsePagination, setPaginationHeaders } from '../utils/pagination.js';
 import * as bankService from '../services/bankService.js';
 
 export const adminOps = Router();
@@ -55,8 +59,12 @@ adminOps.get('/transactions', allow('employee', 'manager'), async (req, res) => 
   if (req.query.escalated === 'true') filter.escalated = true;
   if (req.query.flagged === 'true') filter['riskFlags.0'] = { $exists: true };
 
-  const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 50));
-  const rows = await Payment.find(filter).sort({ createdAt: -1 }).limit(limit);
+  const { page, limit, skip } = parsePagination(req.query, { defaultLimit: 50, maxLimit: 100 });
+  const [total, rows] = await Promise.all([
+    Payment.countDocuments(filter),
+    Payment.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limit),
+  ]);
+  setPaginationHeaders(res, { page, limit, total, count: rows.length });
   res.json(rows.map((p) => ({
     id: p.id,
     txnId: p.txnId || `PS-${p.id.toUpperCase()}`,
@@ -552,9 +560,14 @@ adminOps.post('/simulator/duplicate', allow('manager'), async (req, res) => {
 });
 
 // ---------- DB-First User & Bank Containers (Redis-cached snapshots, durable DB logs) ----------
+const isContainerLookupId = (value) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value) || /^\d{10}$/.test(value);
+
 adminOps.get('/containers/user', allow('employee', 'manager'), async (req, res) => {
   const q = str(req.query.q, 'q');
   if (q.length > 120) throw new HttpError(400, 'Query is too long');
+  if (!isContainerLookupId(q)) {
+    throw new HttpError(400, 'User container can only be accessed by email or 10-digit mobile number');
+  }
   const limit = Math.min(200, Math.max(1, Number(req.query.limit) || 50));
   const container = await getUserContainer(q, { limit });
   if (!container) throw new HttpError(404, 'User container not found');
@@ -568,4 +581,110 @@ adminOps.get('/containers/bank/:bankCode', allow('employee', 'manager'), async (
   const container = await getBankContainer(bankCode, { txnId, limit });
   if (!container) throw new HttpError(404, 'Unknown bank code');
   res.json(container);
+});
+
+// ---------- Latency & Error Metrics (Manager only, sliding window per route) ----------
+adminOps.get('/metrics', allow('manager'), (_req, res) => {
+  res.json(getLatencyMetrics());
+});
+
+// ---------- Self-Service Account Unfreeze Queue (manager approves/rejects) ----------
+adminOps.get('/unfreeze-requests', allow('employee', 'manager'), async (req, res) => {
+  const filter = {};
+  if (typeof req.query.status === 'string' && req.query.status.trim()) {
+    filter.status = req.query.status.trim().toLowerCase();
+  }
+  const rows = await UnfreezeRequest.find(filter)
+    .sort({ createdAt: -1 })
+    .limit(100)
+    .populate('customer', 'name mobile email')
+    .populate('account', 'bankCode accountNumber status')
+    .populate('decidedBy', 'username role')
+    .lean();
+  res.json(rows.map((r) => ({
+    id: String(r._id),
+    requestId: r.requestId,
+    customerName: r.customer?.name || 'Customer',
+    customerMobile: r.customer?.mobile || '',
+    accountId: r.account ? String(r.account._id) : '',
+    bankCode: r.account?.bankCode || '',
+    accountNumber: r.account?.accountNumber || '',
+    last4: r.account?.accountNumber ? r.account.accountNumber.slice(-4) : '',
+    accountStatus: r.account?.status || '',
+    reason: r.reason,
+    status: r.status,
+    decisionNote: r.decisionNote || null,
+    decidedBy: r.decidedBy ? { id: String(r.decidedBy._id), username: r.decidedBy.username, role: r.decidedBy.role } : null,
+    createdAt: r.createdAt,
+    decidedAt: r.decidedAt || null,
+  })));
+});
+
+adminOps.post('/unfreeze-requests/:id/approve', allow('manager'), async (req, res) => {
+  if (!mongoose.isValidObjectId(req.params.id)) throw new HttpError(400, 'Invalid request id');
+  const decisionNote = typeof req.body.decisionNote === 'string' ? req.body.decisionNote.trim().slice(0, 300) : '';
+  let ownerId = null;
+  let last4 = '';
+  let requestId = '';
+  await mongoose.connection.transaction(async (session) => {
+    const locked = await UnfreezeRequest.findOneAndUpdate(
+      { _id: req.params.id, status: 'pending' },
+      { $set: { status: 'approved', decidedBy: req.user.id, decidedAt: clockNow(), decisionNote: decisionNote || 'Approved by manager' } },
+      { session, returnDocument: 'after' },
+    );
+    if (!locked) throw new HttpError(409, 'Unfreeze request is no longer pending');
+    const account = await Account.findById(locked.account).session(session);
+    if (!account) throw new HttpError(404, 'Account not found');
+    const previous = account.status;
+    account.status = 'active';
+    await account.save({ session });
+    ownerId = String(locked.customer);
+    last4 = account.accountNumber.slice(-4);
+    requestId = locked.requestId;
+    await audit(
+      req.user.id,
+      'account.unfreeze.approve',
+      'unfreeze',
+      locked.requestId,
+      `Approved unfreeze request ${locked.requestId} for account ending ${last4}`,
+      { account: String(account._id), previous, next: 'active', decisionNote },
+      session,
+    );
+    await Notification.create([{
+      user: locked.customer,
+      actor: locked.customer,
+      type: 'security',
+      title: 'Account unfrozen',
+      body: `Your unfreeze request ${locked.requestId} for account ending ${last4} was approved.`,
+    }], { session });
+  });
+  await invalidateUserContainer(ownerId);
+  res.json({ ok: true, requestId, status: 'approved', accountStatus: 'active' });
+});
+
+adminOps.post('/unfreeze-requests/:id/reject', allow('manager'), async (req, res) => {
+  if (!mongoose.isValidObjectId(req.params.id)) throw new HttpError(400, 'Invalid request id');
+  const decisionNote = typeof req.body.decisionNote === 'string' ? req.body.decisionNote.trim().slice(0, 300) : '';
+  const updated = await UnfreezeRequest.findOneAndUpdate(
+    { _id: req.params.id, status: 'pending' },
+    { $set: { status: 'rejected', decidedBy: req.user.id, decidedAt: clockNow(), decisionNote: decisionNote || 'Rejected by manager' } },
+    { returnDocument: 'after' },
+  );
+  if (!updated) throw new HttpError(409, 'Unfreeze request is no longer pending');
+  await audit(
+    req.user.id,
+    'account.unfreeze.reject',
+    'unfreeze',
+    updated.requestId,
+    `Rejected unfreeze request ${updated.requestId}`,
+    { decisionNote },
+  );
+  await Notification.create({
+    user: updated.customer,
+    actor: updated.customer,
+    type: 'security',
+    title: 'Unfreeze request declined',
+    body: `Request ${updated.requestId} was declined by bank staff${decisionNote ? `: ${decisionNote}` : '.'}`,
+  });
+  res.json({ ok: true, requestId: updated.requestId, status: 'rejected' });
 });

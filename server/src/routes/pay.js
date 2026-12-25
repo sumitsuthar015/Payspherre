@@ -63,10 +63,11 @@ export async function findPayee(to, myId) {
 pay.post('/lookup', allow('upi'), async (req, res) => {
   await attempt(`lookup:${req.user.id}`, 60);
   const { profile, name, customer, account } = await findPayee(str(req.body.to, 'to'), req.user.id);
-  const [isFirstTimePayee, blockedByMe] = await Promise.all([
+  const [isFirstTimePayee, blockedExists] = await Promise.all([
     isFirstTimePayeeFor(req.user.id, profile.customer),
-    Boolean(await BlockedPayee.exists({ owner: req.user.id, blockedCustomer: profile.customer })),
+    BlockedPayee.exists({ owner: req.user.id, blockedCustomer: profile.customer }),
   ]);
+  const blockedByMe = Boolean(blockedExists);
   res.json({
     name,
     upiId: profile.upiId,
@@ -428,10 +429,12 @@ pay.post('/bill', allow('upi'), async (req, res) => {
     }, session));
 });
 
-export async function loadHistory(userId) {
+import { parsePagination, setPaginationHeaders } from '../utils/pagination.js';
+
+export async function loadHistory(userId, { limit = 100, skip = 0 } = {}) {
   const rows = await Payment.find({
     $or: [{ payer: userId }, { payee: userId, status: { $in: ['success', 'reversed'] } }],
-  }).sort({ createdAt: -1 }).limit(100).lean();
+  }).sort({ createdAt: -1 }).skip(skip).limit(limit).lean();
   return rows.map((p) => {
     const sent = String(p.payer) === userId;
     const id = String(p._id);
@@ -462,5 +465,14 @@ export async function loadHistory(userId) {
 }
 
 pay.get('/history', allow('upi'), async (req, res) => {
-  res.json(await loadHistory(req.user.id));
+  const { page, limit, skip } = parsePagination(req.query, { defaultLimit: 50, maxLimit: 100 });
+  const filter = {
+    $or: [{ payer: req.user.id }, { payee: req.user.id, status: { $in: ['success', 'reversed'] } }],
+  };
+  const [total, rows] = await Promise.all([
+    Payment.countDocuments(filter),
+    loadHistory(req.user.id, { limit, skip }),
+  ]);
+  setPaginationHeaders(res, { page, limit, total, count: rows.length });
+  res.json(rows);
 });

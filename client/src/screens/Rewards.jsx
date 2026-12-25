@@ -311,7 +311,7 @@ export default function Rewards({ token, account, logout, onBill, onClaimed }) {
 }
 
 // Native modal dialog with real HiDPI canvas scratching, claim-on-first-scratch, peel & confetti burst
-function ScratchCardDialog({ card, onClaim, onClose }) {
+export function ScratchCardDialog({ card, onClaim, onClose }) {
   const alreadyOpened = card.rewardPaise !== null;
   const dialogRef = useRef(null);
   const canvasRef = useRef(null);

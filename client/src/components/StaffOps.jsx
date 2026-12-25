@@ -1,47 +1,76 @@
 import { useCallback, useEffect, useState } from 'react';
-import { api, rupees, useRun, formData } from '../lib/ui.jsx';
+import { api, apiWithMeta, rupees, useRun, formData } from '../lib/ui.jsx';
+import { useDebouncedValue } from '../lib/useDebounce.js';
 
 const stamp = (d) => new Date(d).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' });
+
+const stampDate = (d) => new Date(d).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
+const stampTime = (d) => new Date(d).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit', hour12: true });
+const humanize = (s = '') => s.replaceAll('_', ' ').toLowerCase().replace(/^\w/, (c) => c.toUpperCase());
+
+const TXN_FILTERS = [
+  ['ALL', 'All'],
+  ['CREDIT_PENDING', 'Credit pending'],
+  ['REVERSAL_PENDING', 'Reversal pending'],
+  ['REVERSED', 'Reversed'],
+  ['ESCALATED', 'Escalated'],
+  ['FLAGGED', 'Flagged'],
+  ['FAILED', 'Failed'],
+];
 
 export function TransactionsTab({ token, logout }) {
   const [rows, setRows] = useState([]);
   const [q, setQ] = useState('');
+  const debouncedQ = useDebouncedValue(q, 250);
   const [filter, setFilter] = useState('ALL');
+  const [page, setPage] = useState(1);
+  const [paging, setPaging] = useState({ total: null, hasMore: false, limit: 25 });
+  const [loading, setLoading] = useState(true);
   const [detail, setDetail] = useState(null);
   const [error, run] = useRun(logout);
 
-  const load = useCallback(async (search = q, mode = filter) => {
-    const params = new URLSearchParams();
-    if (search.trim()) params.set('q', search.trim());
-    if (mode === 'FLAGGED') params.set('flagged', 'true');
-    else if (mode === 'ESCALATED') params.set('escalated', 'true');
-    else if (mode !== 'ALL') params.set('state', mode);
-    setRows(await api(`/admin/transactions?${params.toString()}`, { token }));
-  }, [token, q, filter]);
+  const load = useCallback(async (search = debouncedQ, mode = filter, targetPage = page) => {
+    setLoading(true);
+    try {
+      const params = new URLSearchParams({ page: String(targetPage), limit: '25' });
+      if (search.trim()) params.set('q', search.trim());
+      if (mode === 'FLAGGED') params.set('flagged', 'true');
+      else if (mode === 'ESCALATED') params.set('escalated', 'true');
+      else if (mode !== 'ALL') params.set('state', mode);
+      const { data, pagination } = await apiWithMeta(`/admin/transactions?${params.toString()}`, { token });
+      setRows(data);
+      setPaging({ total: pagination.total, hasMore: pagination.hasMore, limit: pagination.limit || 25 });
+    } finally {
+      setLoading(false);
+    }
+  }, [token, debouncedQ, filter, page]);
 
-  useEffect(() => { run(() => load('', 'ALL')); }, [load]);
+  useEffect(() => { run(() => load(debouncedQ, filter, page)); }, [debouncedQ, filter, page, load]);
 
   const inspect = (txnId) => run(async () => setDetail(await api(`/admin/transactions/${encodeURIComponent(txnId)}`, { token })));
 
   return (
     <section className="card admin-panel">
       <div className="bar">
-        <h2>Transactions &amp; timeline</h2>
+        <div className="txn-head-group">
+          <h2>Transactions &amp; timeline</h2>
+          {paging.total !== null && <span className="txn-count-pill">{paging.total}</span>}
+        </div>
         <button type="button" className="ghost sm-btn" onClick={() => run(() => load())}>Refresh</button>
       </div>
-      <form className="inline-search" onSubmit={(e) => { e.preventDefault(); run(() => load()); }}>
-        <input placeholder="Search txn ID (PS-...), payer, payee, or UPI ID" value={q} onChange={(e) => setQ(e.target.value)} />
+      <form className="inline-search txn-search-row" onSubmit={(e) => { e.preventDefault(); setPage(1); run(() => load(q, filter, 1)); }}>
+        <input placeholder="Search txn ID (PS-...), payer, payee, or UPI ID" value={q} onChange={(e) => { setQ(e.target.value); setPage(1); }} />
         <button type="submit" className="sm-btn">Search</button>
       </form>
-      <div className="filter-pills">
-        {['ALL', 'CREDIT_PENDING', 'REVERSAL_PENDING', 'REVERSED', 'ESCALATED', 'FLAGGED', 'FAILED'].map((f) => (
+      <div className="filter-pills txn-filters">
+        {TXN_FILTERS.map(([key, label]) => (
           <button
-            key={f}
+            key={key}
             type="button"
-            className={`sm-btn ${filter === f ? '' : 'ghost'}`}
-            onClick={() => { setFilter(f); run(() => load(q, f)); }}
+            className={`chip${filter === key ? ' on' : ''}`}
+            onClick={() => { setFilter(key); setPage(1); }}
           >
-            {f.replaceAll('_', ' ')}
+            {label}
           </button>
         ))}
       </div>
@@ -152,39 +181,88 @@ export function TransactionsTab({ token, logout }) {
         </div>
       )}
 
-      <div className="table-wrap">
-        <table>
-          <thead><tr><th>Txn ID</th><th>Parties</th><th>Amount</th><th>State</th><th>Flags</th><th>Date</th><th>Action</th></tr></thead>
+      <div className="table-wrap txn-table-wrap">
+        {loading && rows.length === 0 ? (
+          <div className="skeleton" aria-label="Loading transactions"><i /><i /><i /></div>
+        ) : (
+        <table className="txn-table">
+          <thead>
+            <tr>
+              <th>Transaction</th>
+              <th>Parties &amp; route</th>
+              <th className="num-col">Amount</th>
+              <th>Status &amp; flags</th>
+              <th>Date</th>
+              <th className="action-col">Action</th>
+            </tr>
+          </thead>
           <tbody>
-            {rows.length === 0 && <tr><td colSpan={7} className="muted">No matching transactions.</td></tr>}
+            {rows.length === 0 && <tr><td colSpan={6} className="muted center">No matching transactions.</td></tr>}
             {rows.map((r) => (
               <tr key={r.id}>
-                <td className="mono">{r.txnId}{r.rrn && <small className="muted" style={{ display: 'block' }}>RRN {r.rrn}</small>}</td>
-                <td>
-                  {r.payerName} → {r.payeeName}
+                <td className="txn-id-cell mono">
+                  <b>{r.txnId}</b>
+                  {r.rrn && <small className="muted">RRN {r.rrn}</small>}
+                </td>
+                <td className="txn-parties-cell">
+                  <span className="txn-parties-line">{r.payerName} → {r.payeeName}</span>
                   {r.remitterBankCode && r.beneficiaryBankCode && (
-                    <small className="route-pill mono">{r.remitterBankCode} → {r.beneficiaryBankCode}</small>
+                    <span className="route-pill mono">{r.remitterBankCode} → {r.beneficiaryBankCode}</span>
                   )}
                 </td>
-                <td>{rupees(r.amountPaise)}</td>
-                <td><span className={`badge ${r.status === 'success' ? 'ok' : r.status === 'failed' ? 'bad' : ''}`}>{r.state}</span></td>
-                <td>{r.escalated && <span className="badge bad">Escalated</span>}{r.riskFlags?.length > 0 && <small className="muted"> {r.riskFlags.join(', ')}</small>}</td>
-                <td>{stamp(r.createdAt)}</td>
-                <td><button type="button" className="ghost sm-btn" onClick={() => inspect(r.txnId)}>Inspect</button></td>
+                <td className="txn-amount-cell num-col">{rupees(r.amountPaise)}</td>
+                <td className="txn-state-cell">
+                  <span className={`badge ${r.status === 'success' ? 'ok' : r.status === 'failed' ? 'bad' : ''}`}>
+                    {humanize(r.state)}
+                  </span>
+                  {(r.escalated || r.riskFlags?.length > 0) && (
+                    <div className="txn-flags-row">
+                      {r.escalated && <span className="badge bad">Escalated</span>}
+                      {(r.riskFlags || []).map((flag) => (
+                        <span key={flag} className="flag-chip">{humanize(flag)}</span>
+                      ))}
+                    </div>
+                  )}
+                </td>
+                <td className="txn-date-cell">
+                  <span>{stampDate(r.createdAt)}</span>
+                  <small className="muted">{stampTime(r.createdAt)}</small>
+                </td>
+                <td className="txn-action-cell action-col">
+                  <button type="button" className="ghost sm-btn" onClick={() => inspect(r.txnId)}>Inspect</button>
+                </td>
               </tr>
             ))}
           </tbody>
         </table>
+        )}
+      </div>
+      <div className="bar" style={{ marginTop: 10 }}>
+        <small className="muted">
+          Page {page}{paging.total !== null ? ` · ${paging.total} total` : ''}
+        </small>
+        <div className="row-actions">
+          <button type="button" className="ghost sm-btn" disabled={page <= 1 || loading} onClick={() => setPage((p) => Math.max(1, p - 1))}>Previous</button>
+          <button type="button" className="ghost sm-btn" disabled={!paging.hasMore || loading} onClick={() => setPage((p) => p + 1)}>Next</button>
+        </div>
       </div>
     </section>
   );
 }
 
-export function DisputesTab({ token, role, logout }) {
+export function DisputesTab({ token, role, logout, onRefreshAccounts }) {
   const [rows, setRows] = useState([]);
+  const [unfreezeRows, setUnfreezeRows] = useState([]);
   const [notice, setNotice] = useState('');
   const [error, run] = useRun(logout);
-  const load = useCallback(async () => setRows(await api('/admin/disputes', { token })), [token]);
+  const load = useCallback(async () => {
+    const [disputes, unfreezes] = await Promise.all([
+      api('/admin/disputes', { token }),
+      api('/admin/unfreeze-requests', { token }),
+    ]);
+    setRows(disputes);
+    setUnfreezeRows(unfreezes);
+  }, [token]);
   useEffect(() => { run(load); }, [load]);
 
   const resolve = (ticketId, status) => run(async () => {
@@ -194,45 +272,90 @@ export function DisputesTab({ token, role, logout }) {
     await load();
   });
 
+  const decideUnfreeze = (item, action) => run(async () => {
+    const decisionNote = window.prompt(`Optional note to ${action} ${item.requestId}:`) ?? '';
+    await api(`/admin/unfreeze-requests/${encodeURIComponent(item.id)}/${action}`, { token, body: { decisionNote } });
+    setNotice(`${item.requestId} ${action === 'approve' ? 'approved — account unfrozen' : 'rejected'}`);
+    await load();
+    if (action === 'approve') onRefreshAccounts?.();
+  });
+
   return (
-    <section className="card admin-panel">
-      <div className="bar">
-        <h2>Disputes &amp; fraud queue</h2>
-        <button type="button" className="ghost sm-btn" onClick={() => run(load)}>Refresh</button>
-      </div>
-      {notice && <p className="notice">{notice}</p>}
-      {error && <p className="error">{error}</p>}
-      <div className="table-wrap">
-        <table>
-          <thead><tr><th>Ticket</th><th>Txn ID</th><th>Type</th><th>Amount</th><th>Parties</th><th>Status</th><th>Reason</th>{role === 'manager' && <th>Action</th>}</tr></thead>
-          <tbody>
-            {rows.length === 0 && <tr><td colSpan={8} className="muted">No disputes or fraud reports.</td></tr>}
-            {rows.map((d) => (
-              <tr key={d.ticketId}>
-                <td className="mono">{d.ticketId}</td>
-                <td className="mono">{d.txnId}</td>
-                <td>{d.type}</td>
-                <td>{rupees(d.amountPaise)}</td>
-                <td>{d.raisedByName}{d.counterpartyName ? ` ↔ ${d.counterpartyName}` : ''}</td>
-                <td><span className={`badge ${d.status === 'RETURNED' || d.status === 'RESOLVED' ? 'ok' : d.status === 'REJECTED' ? 'bad' : ''}`}>{d.status}</span></td>
-                <td>{d.reason}{d.resolutionNote && <small className="muted"> ({d.resolutionNote})</small>}</td>
-                {role === 'manager' && (
-                  <td>
-                    {['OPEN', 'UNDER_REVIEW', 'AWAITING_CONSENT'].includes(d.status) && (
-                      <div className="row-actions">
-                        <button type="button" className="ghost sm-btn" onClick={() => resolve(d.ticketId, 'UNDER_REVIEW')}>Review</button>
-                        <button type="button" className="sm-btn" onClick={() => resolve(d.ticketId, 'RESOLVED')}>Resolve</button>
-                        <button type="button" className="ghost sm-btn" onClick={() => resolve(d.ticketId, 'REJECTED')}>Reject</button>
-                      </div>
-                    )}
-                  </td>
-                )}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </section>
+    <div className="ops-stack">
+      <section className="card admin-panel">
+        <div className="bar">
+          <h2>Disputes &amp; fraud queue</h2>
+          <button type="button" className="ghost sm-btn" onClick={() => run(load)}>Refresh</button>
+        </div>
+        {notice && <p className="notice">{notice}</p>}
+        {error && <p className="error">{error}</p>}
+        <div className="table-wrap">
+          <table>
+            <thead><tr><th>Ticket</th><th>Txn ID</th><th>Type</th><th>Amount</th><th>Parties</th><th>Status</th><th>Reason</th>{role === 'manager' && <th>Action</th>}</tr></thead>
+            <tbody>
+              {rows.length === 0 && <tr><td colSpan={8} className="muted">No disputes or fraud reports.</td></tr>}
+              {rows.map((d) => (
+                <tr key={d.ticketId}>
+                  <td className="mono">{d.ticketId}</td>
+                  <td className="mono">{d.txnId}</td>
+                  <td>{d.type}</td>
+                  <td>{rupees(d.amountPaise)}</td>
+                  <td>{d.raisedByName}{d.counterpartyName ? ` ↔ ${d.counterpartyName}` : ''}</td>
+                  <td><span className={`badge ${d.status === 'RETURNED' || d.status === 'RESOLVED' ? 'ok' : d.status === 'REJECTED' ? 'bad' : ''}`}>{d.status}</span></td>
+                  <td>{d.reason}{d.resolutionNote && <small className="muted"> ({d.resolutionNote})</small>}</td>
+                  {role === 'manager' && (
+                    <td>
+                      {['OPEN', 'UNDER_REVIEW', 'AWAITING_CONSENT'].includes(d.status) && (
+                        <div className="row-actions">
+                          <button type="button" className="ghost sm-btn" onClick={() => resolve(d.ticketId, 'UNDER_REVIEW')}>Review</button>
+                          <button type="button" className="sm-btn" onClick={() => resolve(d.ticketId, 'RESOLVED')}>Resolve</button>
+                          <button type="button" className="ghost sm-btn" onClick={() => resolve(d.ticketId, 'REJECTED')}>Reject</button>
+                        </div>
+                      )}
+                    </td>
+                  )}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section className="card admin-panel">
+        <div className="bar">
+          <h2>Account unfreeze requests</h2>
+          <span className="badge">{unfreezeRows.filter((u) => u.status === 'pending').length} pending</span>
+        </div>
+        <div className="table-wrap">
+          <table>
+            <thead><tr><th>Request ID</th><th>Customer</th><th>Account</th><th>Reason</th><th>Status</th><th>Requested</th>{role === 'manager' && <th>Action</th>}</tr></thead>
+            <tbody>
+              {unfreezeRows.length === 0 && <tr><td colSpan={7} className="muted">No account unfreeze requests.</td></tr>}
+              {unfreezeRows.map((u) => (
+                <tr key={u.requestId}>
+                  <td className="mono">{u.requestId}</td>
+                  <td>{u.customerName}<small className="muted" style={{ display: 'block' }}>{u.customerMobile}</small></td>
+                  <td className="mono">{u.bankCode} •••• {u.last4}</td>
+                  <td>{u.reason}{u.decisionNote && <small className="muted"> ({u.decisionNote})</small>}</td>
+                  <td><span className={`badge ${u.status === 'approved' ? 'ok' : u.status === 'rejected' ? 'bad' : ''}`}>{u.status}</span></td>
+                  <td>{new Date(u.createdAt).toLocaleString('en-IN')}</td>
+                  {role === 'manager' && (
+                    <td>
+                      {u.status === 'pending' && (
+                        <div className="row-actions">
+                          <button type="button" className="sm-btn" onClick={() => decideUnfreeze(u, 'approve')}>Approve</button>
+                          <button type="button" className="ghost sm-btn" onClick={() => decideUnfreeze(u, 'reject')}>Reject</button>
+                        </div>
+                      )}
+                    </td>
+                  )}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
   );
 }
 
@@ -708,7 +831,7 @@ export function ContainersTab({ token, logout }) {
           <>
             <form className="inline-search" onSubmit={searchUser}>
               <input
-                placeholder="Email, 10-digit mobile, UPI ID, or User ID"
+                placeholder="Email or 10-digit mobile number"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 required

@@ -8,6 +8,7 @@
     "start:prod": "node src/index.js",
     "seed": "node --env-file=.env src/scripts/seed.js",
     "demo": "node --env-file=.env src/scripts/demo.js",
+    "backup": "node --env-file=.env src/scripts/backup.js",
     "test": "node --test"
   },
   "dependencies": {

@@ -128,10 +128,80 @@ function BlockedSheet({ token, logout, close }) {
   );
 }
 
+function UnfreezeSheet({ account, token, logout, onSubmitted, close }) {
+  const [step, setStep] = useState('intro'); // intro | verify | done
+  const [emailHint, setEmailHint] = useState('');
+  const [otp, setOtp] = useState('');
+  const [reason, setReason] = useState('');
+  const [result, setResult] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [error, run] = useRun(logout);
+
+  const sendOtp = () => run(async () => {
+    setBusy(true);
+    try {
+      const res = await api(`/upi/accounts/${account.id}/unfreeze/otp`, { token, body: {} });
+      setEmailHint(res.emailHint || 'your registered email');
+      setStep('verify');
+    } finally { setBusy(false); }
+  });
+
+  const submit = (e) => {
+    e.preventDefault();
+    run(async () => {
+      setBusy(true);
+      try {
+        const res = await api(`/upi/accounts/${account.id}/unfreeze-request`, {
+          token,
+          body: { otp: otp.trim(), reason: reason.trim() },
+        });
+        setResult(res);
+        setStep('done');
+        onSubmitted?.();
+      } finally { setBusy(false); }
+    });
+  };
+
+  return (
+    <Sheet title={`Unfreeze ${account.bankName} •••• ${account.last4}`} close={close}>
+      {step === 'intro' && (
+        <div className="stack">
+          <p className="muted">Verify your registered email with a 6-digit OTP to submit an unfreeze request for bank manager review.</p>
+          {error && <p className="error">{error}</p>}
+          <button type="button" disabled={busy} onClick={sendOtp}>{busy ? 'Sending OTP…' : 'Send email OTP'}</button>
+        </div>
+      )}
+      {step === 'verify' && (
+        <form className="stack" onSubmit={submit}>
+          <p className="notice">OTP sent to {emailHint}. Enter it below with your reason.</p>
+          <label className="field">6-digit email OTP
+            <input name="otp" inputMode="numeric" pattern="\d{6}" maxLength={6} value={otp} onChange={(e) => setOtp(e.target.value.replace(/\D/g, '').slice(0, 6))} placeholder="123456" required />
+          </label>
+          <label className="field">Reason for unfreeze
+            <textarea name="reason" rows={3} minLength={5} maxLength={300} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. Phone recovered, account safe to restore" required />
+          </label>
+          {error && <p className="error">{error}</p>}
+          <button disabled={busy}>{busy ? 'Submitting…' : 'Submit unfreeze request'}</button>
+          <button type="button" className="ghost" disabled={busy} onClick={sendOtp}>Resend OTP</button>
+        </form>
+      )}
+      {step === 'done' && (
+        <div className="stack">
+          <p className="notice">Request <b className="mono">{result?.requestId}</b> submitted for review.</p>
+          <p className="muted">A bank manager will review and update your account status. You will receive a notification once decided.</p>
+          <button type="button" onClick={close}>Done</button>
+        </div>
+      )}
+    </Sheet>
+  );
+}
+
 export default function Profile({ me, accounts, verifiedBalances = {}, onHideBalance, onAdd, onBalance, onPrimary, onStatement, onRefresh, logout, token, signOut, lockApp, pinOn, onPinSet, onPinRemoved, section }) {
   const [open, setOpen] = useState(null); // which panel is showing
   const [selectedAcct, setSelectedAcct] = useState(null);
   const [freezing, setFreezing] = useState(null);
+  const [unfreezing, setUnfreezing] = useState(null);
+  const [unfreezeRows, setUnfreezeRows] = useState([]);
   const [freezePin, setFreezePin] = useState('');
   const [freezeBusy, setFreezeBusy] = useState(false);
   const [freezeError, runFreeze] = useRun(logout);
@@ -142,7 +212,13 @@ export default function Profile({ me, accounts, verifiedBalances = {}, onHideBal
   const [updateMsg, setUpdateMsg] = useState('');
   const [logoutError, runLogout] = useRun(logout);
   const updateMandateCount = useCallback((count) => setActiveMandates(count), []);
-  const close = () => { setOpen(null); setSelectedAcct(null); setFreezing(null); setFreezePin(''); };
+  const close = () => { setOpen(null); setSelectedAcct(null); setFreezing(null); setUnfreezing(null); setFreezePin(''); };
+  const hasFrozen = accounts.some((a) => a.status === 'frozen');
+  const loadUnfreeze = useCallback(() => {
+    if (!hasFrozen) return Promise.resolve();
+    return api('/upi/unfreeze-requests', { token }).then(setUnfreezeRows).catch(() => {});
+  }, [hasFrozen, token]);
+  const pendingUnfreezeFor = (acctId) => unfreezeRows.find((r) => r.accountId === acctId && r.status === 'pending');
   const copyUpi = () => {
     if (!me.upiId) return;
     navigator.clipboard?.writeText(me.upiId).catch(() => {});
@@ -154,6 +230,7 @@ export default function Profile({ me, accounts, verifiedBalances = {}, onHideBal
   useEffect(() => {
     api('/upi/mandates', { token }).then((rows) => setActiveMandates(rows.filter((m) => m.status === 'active').length)).catch(() => {});
   }, [token]);
+  useEffect(() => { loadUnfreeze(); }, [loadUnfreeze]);
 
   const checkUpdates = async () => {
     setUpdateMsg('Checking for updates…');
@@ -268,7 +345,17 @@ export default function Profile({ me, accounts, verifiedBalances = {}, onHideBal
                     </button>
                   )}
                 </div>
-                {a.status === 'frozen' && <p className="spoof-alert danger">This account is frozen. Contact demo bank staff to unfreeze.</p>}
+                {a.status === 'frozen' && (() => {
+                  const pend = pendingUnfreezeFor(a.id);
+                  return (
+                    <div className="stack" style={{ marginTop: 8 }}>
+                      <p className="spoof-alert danger">
+                        {pend ? `Unfreeze request ${pend.requestId} is pending bank manager review.` : 'This account is frozen. Submit an OTP-verified unfreeze request or contact bank staff.'}
+                      </p>
+                      {!pend && <button type="button" className="ghost sm-btn" onClick={() => setUnfreezing(a)}>Request unfreeze</button>}
+                    </div>
+                  );
+                })()}
               </section>
             );
           })}
@@ -370,7 +457,7 @@ export default function Profile({ me, accounts, verifiedBalances = {}, onHideBal
         </Sheet>
       )}
 
-      {selectedAcct && !freezing && (
+      {selectedAcct && !freezing && !unfreezing && (
         <Sheet title={`${selectedAcct.bankName} •••• ${selectedAcct.last4}`} close={close}>
           {typeof verifiedBalances[selectedAcct.id] === 'number' && (
             <div className="upi-acct-sheet-bal">
@@ -391,11 +478,30 @@ export default function Profile({ me, accounts, verifiedBalances = {}, onHideBal
               Freeze this account
             </button>
           )}
-          {selectedAcct.status === 'frozen' && <p className="spoof-alert danger">This account is frozen. Contact demo bank staff to unfreeze.</p>}
+          {selectedAcct.status === 'frozen' && (() => {
+            const pend = pendingUnfreezeFor(selectedAcct.id);
+            return (
+              <>
+                <p className="spoof-alert danger">
+                  {pend ? `Unfreeze request ${pend.requestId} is pending bank manager review.` : 'This account is frozen. Verify your email with OTP to request an unfreeze.'}
+                </p>
+                {!pend && <button type="button" onClick={() => { setUnfreezing(selectedAcct); setSelectedAcct(null); }}>Request unfreeze</button>}
+              </>
+            );
+          })()}
         </Sheet>
       )}
+      {unfreezing && (
+        <UnfreezeSheet
+          account={unfreezing}
+          token={token}
+          logout={logout}
+          onSubmitted={() => { loadUnfreeze(); onRefresh?.(); }}
+          close={close}
+        />
+      )}
 
-      {open === 'qr' && <Sheet title="Receive money" close={close}><MyQr token={token} logout={logout} upiId={me.upiId} name={me.name} title={me.merchant ? 'Merchant QR code' : 'My QR code'} /></Sheet>}
+      {open === 'qr' && <Sheet title="Receive money" close={close}><MyQr token={token} logout={logout} upiId={me.upiId} name={me.name} account={accounts[0]} title={me.merchant ? 'Merchant QR code' : 'My QR code'} /></Sheet>}
       {open === 'autopay' && <AutoPay token={token} accounts={accounts} logout={logout} close={close} onCount={updateMandateCount} />}
       {open === 'pin' && <PinManager token={token} accounts={accounts} logout={logout} close={close} />}
       {open === 'scheduled' && <ScheduledPayments token={token} logout={logout} close={close} />}

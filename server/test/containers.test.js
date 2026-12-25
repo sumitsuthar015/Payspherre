@@ -259,6 +259,10 @@ test('getUserContainer hashes email/mobile Redis keys, excludes secrets, caches,
   await invalidateUserContainer(userId, { email, mobile });
   assert.equal(store.size, 0);
 
+  // UPI ID and raw ObjectId must NOT resolve user containers
+  assert.equal(await getUserContainer('alice@paysphere'), null);
+  assert.equal(await getUserContainer(userId), null);
+
   // Redis failure gracefully falls back to DB instead of crashing
   redis.get = async () => { throw new Error('Redis down'); };
   redis.set = async () => { throw new Error('Redis down'); };
@@ -279,10 +283,14 @@ test('staff container endpoints enforce RBAC and validate inputs', async (t) => 
   const anon = await fetch(`${base}/admin/containers/user?q=9876543210`);
   const asCustomer = await fetch(`${base}/admin/containers/user?q=9876543210`, { headers: { Authorization: `Bearer ${customerToken}` } });
   const missingQuery = await fetch(`${base}/admin/containers/user`, { headers: { Authorization: `Bearer ${employeeToken}` } });
+  const upiRejected = await fetch(`${base}/admin/containers/user?q=alice@paysphere`, { headers: { Authorization: `Bearer ${employeeToken}` } });
+  const idRejected = await fetch(`${base}/admin/containers/user?q=507f1f77bcf86cd799439001`, { headers: { Authorization: `Bearer ${employeeToken}` } });
   const badBank = await fetch(`${base}/admin/containers/bank/FAKE`, { headers: { Authorization: `Bearer ${employeeToken}` } });
 
   assert.equal(anon.status, 401);
   assert.equal(asCustomer.status, 403);
   assert.equal(missingQuery.status, 400);
+  assert.equal(upiRejected.status, 400);
+  assert.equal(idRejected.status, 400);
   assert.equal(badBank.status, 404);
 });

@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { randomBytes } from 'node:crypto';
 import mongoose from 'mongoose';
-import { BlockedPayee, Customer, Dispute, Notification, Payment, Refund, UpiProfile } from '../models/index.js';
+import { Account, BlockedPayee, Customer, Dispute, Notification, Payment, Refund, UnfreezeRequest, UpiProfile } from '../models/index.js';
 import { allow, str, HttpError } from '../middleware/auth.js';
 import { attempt } from '../middleware/rateLimit.js';
 import { isValidPaise } from '../utils/lib.js';
@@ -11,6 +11,7 @@ import { checkPin } from './pay.js';
 import * as bankService from '../services/bankService.js';
 import { initiateReturnOrRefund } from '../services/psp/payerPsp.js';
 import { invalidateUserContainer, verifyRefundAgainstLogs } from '../services/containers.js';
+import { issueOtp, otpDeliveryReady, verifyOtp } from '../services/otp.js';
 
 export const safety = Router();
 
@@ -56,18 +57,125 @@ safety.delete('/block/:upiId', allow('upi'), async (req, res) => {
 });
 
 // ---------- Self-freeze own account (routed through bankService rail adapter) ----------
+const makeUnfreezeId = () => `UFZ-${randomBytes(4).toString('hex').toUpperCase()}`;
+const maskEmail = (email) => {
+  const [local = '', domain = ''] = String(email || '').split('@');
+  if (!local || !domain) return '';
+  return `${local.slice(0, 1)}${'*'.repeat(Math.max(2, Math.min(5, local.length - 1)))}@${domain}`;
+};
+
 safety.post('/accounts/:accountId/freeze', allow('upi'), async (req, res) => {
   const accountId = str(req.params.accountId, 'accountId');
   await checkPin(req.user.id, accountId, req.body.pin);
   const frozen = await bankService.freezeAccount(req.user.id, accountId);
+  await invalidateUserContainer(req.user.id);
   await Notification.create({
     user: req.user.id,
     actor: req.user.id,
     type: 'security',
     title: 'Account frozen',
-    body: `Your account ending ${frozen.last4} was frozen by you. Contact bank staff to unfreeze.`,
+    body: `Your account ending ${frozen.last4} was frozen by you. Request an unfreeze from Profile or contact bank staff.`,
   });
   res.json({ status: frozen.status, last4: frozen.last4 });
+});
+
+// ---------- Self-service unfreeze requests (OTP verified, manager approved) ----------
+safety.get('/unfreeze-requests', allow('upi'), async (req, res) => {
+  const rows = await UnfreezeRequest.find({ customer: req.user.id })
+    .sort({ createdAt: -1 })
+    .limit(50)
+    .populate('account', 'bankCode accountNumber status')
+    .lean();
+  res.json(rows.map((r) => ({
+    id: String(r._id),
+    requestId: r.requestId,
+    accountId: r.account ? String(r.account._id) : '',
+    bankCode: r.account?.bankCode || '',
+    last4: r.account?.accountNumber ? r.account.accountNumber.slice(-4) : '',
+    accountStatus: r.account?.status || '',
+    reason: r.reason,
+    status: r.status,
+    decisionNote: r.decisionNote || null,
+    createdAt: r.createdAt,
+    decidedAt: r.decidedAt || null,
+  })));
+});
+
+safety.post('/accounts/:accountId/unfreeze/otp', allow('upi'), async (req, res) => {
+  await attempt(`unfreeze-otp:${req.user.id}`, 10);
+  const accountId = str(req.params.accountId, 'accountId');
+  if (!mongoose.isValidObjectId(accountId)) throw new HttpError(400, 'Invalid account id');
+  const [account, customer] = await Promise.all([
+    Account.findOne({ _id: accountId, customer: req.user.id }).select('status accountNumber').lean(),
+    Customer.findById(req.user.id).select('email').lean(),
+  ]);
+  if (!account) throw new HttpError(404, 'Account not found');
+  if (account.status !== 'frozen') throw new HttpError(409, 'Only frozen accounts can request an unfreeze');
+  const pending = await UnfreezeRequest.exists({ account: account._id, status: 'pending' });
+  if (pending) throw new HttpError(409, 'An unfreeze request is already pending for this account');
+  if (!customer?.email) throw new HttpError(400, 'Add an email address in your bank profile first');
+  if (!otpDeliveryReady()) throw new HttpError(503, 'Email OTP delivery is not configured');
+
+  await issueOtp(customer.email, { purpose: 'unfreeze' });
+  res.json({ ok: true, emailHint: maskEmail(customer.email) });
+});
+
+safety.post('/accounts/:accountId/unfreeze-request', allow('upi'), async (req, res) => {
+  await attempt(`unfreeze-submit:${req.user.id}`, 20);
+  const accountId = str(req.params.accountId, 'accountId');
+  if (!mongoose.isValidObjectId(accountId)) throw new HttpError(400, 'Invalid account id');
+  const otp = str(req.body.otp, 'otp');
+  const reason = str(req.body.reason, 'reason').slice(0, 300);
+  if (!/^\d{6}$/.test(otp)) throw new HttpError(400, 'Enter the 6-digit OTP');
+  if (reason.length < 5) throw new HttpError(400, 'Provide a clear reason (at least 5 characters)');
+
+  const [account, customer] = await Promise.all([
+    Account.findOne({ _id: accountId, customer: req.user.id }).select('status bankCode accountNumber').lean(),
+    Customer.findById(req.user.id).select('email').lean(),
+  ]);
+  if (!account) throw new HttpError(404, 'Account not found');
+  if (account.status !== 'frozen') throw new HttpError(409, 'Only frozen accounts can request an unfreeze');
+  if (!customer?.email) throw new HttpError(400, 'Add an email address in your bank profile first');
+
+  const pending = await UnfreezeRequest.exists({ account: account._id, status: 'pending' });
+  if (pending) throw new HttpError(409, 'An unfreeze request is already pending for this account');
+
+  const valid = await verifyOtp(customer.email, otp, { purpose: 'unfreeze' });
+  if (!valid) throw new HttpError(401, 'Invalid or expired OTP');
+
+  const requestId = makeUnfreezeId();
+  let created;
+  try {
+    created = await UnfreezeRequest.create({
+      requestId,
+      customer: req.user.id,
+      account: account._id,
+      reason,
+      otpVerifiedAt: clockNow(),
+      status: 'pending',
+    });
+  } catch (err) {
+    if (err.code === 11000) throw new HttpError(409, 'An unfreeze request is already pending for this account');
+    throw err;
+  }
+
+  await Notification.create({
+    user: req.user.id,
+    actor: req.user.id,
+    type: 'security',
+    title: 'Unfreeze request submitted',
+    body: `Request ${requestId} for account ending ${account.accountNumber.slice(-4)} was sent to bank staff for review.`,
+  });
+
+  res.status(201).json({
+    id: created.id,
+    requestId: created.requestId,
+    accountId: String(account._id),
+    last4: account.accountNumber.slice(-4),
+    reason: created.reason,
+    status: created.status,
+    createdAt: created.createdAt,
+  });
 });
 
 // ---------- Disputes, Wrong-Recipient Consent Return, Fraud Reports & Complaints ----------

@@ -35,7 +35,7 @@ export default function SendMoney({ people, onPay, onScan, onTransfer, close }) 
         ) : (
           <div className="list">
             {shown.map((p) => (
-              <button key={p.upiId} onClick={() => onPay(p.upiId)}>
+              <button key={p.upiId} onClick={() => onPay(p.upiId, p.name)}>
                 <i className="bubble">{initialsOf(p.name)}</i>
                 <span><b>{p.name}</b><small className="mono">{p.upiId}</small></span>
                 <Icon name="next" />

@@ -38,7 +38,7 @@ export function CardHead({ title, action, onAction }) {
   );
 }
 
-function Home({ token, logout, name, upiId, account, accounts = [], isMerchant = false, onChanged, history, people, merchants, onTransfer, onBalance, onScan, onSend, onPerson, onHistory, onBill, onAllBills, onAllPeople, onMoney, onMerchantPay, onRewards, onMyQr }) {
+function Home({ token, logout, name, upiId, account, accounts = [], isMerchant = false, onChanged, history, people, merchants, onTransfer, onBalance, onScan, onSend, onPerson, onHistory, onBill, onAllBills, onAllPeople, onMoney, onMerchantPay, onMerchantHub, onRewards, onMyQr }) {
   const [selectedTx, setSelectedTx] = useState(null);
   const { greeting, monthLabel, monthOut, monthIn } = useMemo(() => {
     const now = new Date();
@@ -183,14 +183,27 @@ function Home({ token, logout, name, upiId, account, accounts = [], isMerchant =
         </div>
       </div>
 
-      <button className="reward-banner home-area-rewards" onClick={onRewards}>
-        <span className="reward-icon"><Icon name="gift" /></span>
-        <span>
-          <strong>Cashback &amp; rewards</strong>
-          <small>Scratch cards from ₹100+ payments</small>
-        </span>
-        <Icon name="next" />
-      </button>
+      <div className="home-area-rewards stack">
+        {isMerchant && (
+          <button className="reward-banner" onClick={onMerchantHub}>
+            <span className="reward-icon"><Icon name="cash" /></span>
+            <span>
+              <strong>Merchant sales &amp; soundbox</strong>
+              <small>Today&apos;s verified collections, live voice alerts &amp; refunds</small>
+            </span>
+            <Icon name="next" />
+          </button>
+        )}
+
+        <button className="reward-banner" onClick={onRewards}>
+          <span className="reward-icon"><Icon name="gift" /></span>
+          <span>
+            <strong>Cashback &amp; rewards</strong>
+            <small>Scratch cards from ₹100+ payments</small>
+          </span>
+          <Icon name="next" />
+        </button>
+      </div>
 
       {merchants.length > 0 && (
         <div className="home-area-merchants">

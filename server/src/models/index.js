@@ -537,3 +537,20 @@ const serviceMessageLog = new Schema({
 serviceMessageLog.index({ txnId: 1, createdAt: 1 });
 makeAppendOnly(serviceMessageLog, 'ServiceMessageLog');
 export const ServiceMessageLog = model('ServiceMessageLog', serviceMessageLog);
+
+// Self-service account unfreeze requests (OTP-verified by customer, approved/rejected by bank manager)
+const unfreezeRequest = new Schema({
+  requestId: { type: String, required: true, unique: true },
+  customer: ref('Customer'),
+  account: ref('Account'),
+  reason: { type: String, required: true, minlength: 5, maxlength: 300 },
+  otpVerifiedAt: { type: Date, required: true },
+  status: { type: String, enum: ['pending', 'approved', 'rejected'], default: 'pending' },
+  decidedBy: { type: Schema.Types.ObjectId, ref: 'Staff' },
+  decisionNote: { type: String, maxlength: 300 },
+  decidedAt: Date,
+}, opts);
+unfreezeRequest.index({ status: 1, createdAt: -1 });
+unfreezeRequest.index({ customer: 1, createdAt: -1 });
+unfreezeRequest.index({ account: 1 }, { unique: true, partialFilterExpression: { status: 'pending' } });
+export const UnfreezeRequest = model('UnfreezeRequest', unfreezeRequest);

@@ -30,11 +30,46 @@ export function hostGate(envName) {
   };
 }
 
+// Strips MongoDB operator injection keys (starting with "$" or containing ".").
+// Safe on Express 5 where req.query is a fresh getter on each read.
+export function stripDangerousKeys(value, depth = 0) {
+  if (depth > 8 || value === null || typeof value !== 'object') return value;
+  if (Array.isArray(value)) {
+    for (const item of value) stripDangerousKeys(item, depth + 1);
+    return value;
+  }
+  for (const key of Object.keys(value)) {
+    if (key.startsWith('$') || key.includes('.') || key === '__proto__' || key === 'constructor' || key === 'prototype') {
+      delete value[key];
+    } else {
+      stripDangerousKeys(value[key], depth + 1);
+    }
+  }
+  return value;
+}
+
+export function nosqlSanitize(req, _res, next) {
+  if (req.body && typeof req.body === 'object') stripDangerousKeys(req.body);
+  if (req.params && typeof req.params === 'object') stripDangerousKeys(req.params);
+  if (req.query && typeof req.query === 'object') {
+    const cleaned = stripDangerousKeys({ ...req.query });
+    Object.defineProperty(req, 'query', { value: cleaned, configurable: true, enumerable: true });
+  }
+  next();
+}
+
 // Lets the website addresses in ALLOWED_ORIGIN call this API from the browser (needed when the site and API are on different addresses)
 export function cors(req, res, next) {
   const origin = req.get('origin');
   if (origin && allowedOrigins().includes(origin)) {
-    res.set({ 'Access-Control-Allow-Origin': origin, Vary: 'Origin', 'Access-Control-Allow-Headers': 'Authorization, Content-Type, Idempotency-Key', 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS', 'Access-Control-Max-Age': '600' });
+    res.set({
+      'Access-Control-Allow-Origin': origin,
+      Vary: 'Origin',
+      'Access-Control-Allow-Headers': 'Authorization, Content-Type, Idempotency-Key, X-Request-Id, traceparent',
+      'Access-Control-Expose-Headers': 'X-Page, X-Limit, X-Total-Count, X-Has-More, X-Request-Id, traceparent',
+      'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
+      'Access-Control-Max-Age': '600',
+    });
   }
   if (req.method === 'OPTIONS') return res.sendStatus(204);
   next();

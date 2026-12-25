@@ -2,7 +2,7 @@ import { Router } from 'express';
 import bcrypt from 'bcryptjs';
 import { randomInt } from 'node:crypto';
 import { UpiProfile, Mandate, Customer } from '../models/index.js';
-import { sign, signLock, allow, str, HttpError } from '../middleware/auth.js';
+import { sign, signLock, allow, str, HttpError, invalidateTokenVersion } from '../middleware/auth.js';
 import { attempt, checkSecretAttempt, failSecretAttempt, clearSecretAttempt } from '../middleware/rateLimit.js';
 import { makeUpiId, isPin, isValidPaise, isAdult } from '../utils/lib.js';
 import * as bankService from '../services/bankService.js';
@@ -58,6 +58,7 @@ upi.post('/verify', async (req, res) => {
     lock.appPinVersion = (lock.appPinVersion ?? 0) + 1;
     lock.tokenVersion = (lock.tokenVersion ?? 0) + 1;
     await lock.save();
+    invalidateTokenVersion('customer', customer.id);
     pinReset = true;
     await sendSecurityAlert({
       to: email,
@@ -74,6 +75,7 @@ upi.post('/verify', async (req, res) => {
 
 upi.post('/logout-all', allow('upi'), async (req, res) => {
   await Customer.updateOne({ _id: req.user.id }, { $inc: { tokenVersion: 1, appPinVersion: 1 } });
+  invalidateTokenVersion('customer', req.user.id);
   res.json({ ok: true });
 });
 

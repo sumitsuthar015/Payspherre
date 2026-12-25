@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, rupees, useRun, formData } from '../lib/ui.jsx';
+import { useDebouncedValue } from '../lib/useDebounce.js';
 import { promptInstall, subscribeInstallState } from '../lib/pwa.js';
 import { Logo } from '../components/Shell.jsx';
 import StatementView from '../components/StatementView.jsx';
@@ -52,6 +53,7 @@ function Dashboard({ id: staffId, token, role, logout }) {
   const editRef = useRef(null);
   const [tab, setTab] = useState('requests');
   const [query, setQuery] = useState('');
+  const debouncedQuery = useDebouncedValue(query, 200);
   const [statement, setStatement] = useState(null);
   const [installState, setInstallState] = useState({ canInstall: false });
   const [error, run] = useRun(logout);
@@ -128,8 +130,8 @@ function Dashboard({ id: staffId, token, role, logout }) {
 
   const pending = deposits.filter((d) => d.status === 'pending').length;
   const shown = accounts.filter((a) =>
-    `${a.customer?.name} ${a.customer?.mobile} ${a.accountNumber}`.toLowerCase().includes(query.toLowerCase()));
-  const shownCustomers = customers.filter((c) => `${c.name} ${c.mobile} ${c.email || ''}`.toLowerCase().includes(query.toLowerCase()));
+    `${a.customer?.name} ${a.customer?.mobile} ${a.accountNumber}`.toLowerCase().includes(debouncedQuery.toLowerCase()));
+  const shownCustomers = customers.filter((c) => `${c.name} ${c.mobile} ${c.email || ''}`.toLowerCase().includes(debouncedQuery.toLowerCase()));
 
   return (
     <div className="bank-portal">
@@ -169,7 +171,7 @@ function Dashboard({ id: staffId, token, role, logout }) {
         {error && <p className="error">{error}</p>}
 
       {tab === 'transactions' && <TransactionsTab token={token} logout={logout} />}
-      {tab === 'disputes' && <DisputesTab token={token} role={role} logout={logout} />}
+      {tab === 'disputes' && <DisputesTab token={token} role={role} logout={logout} onRefreshAccounts={() => run(load)} />}
       {tab === 'adjustments' && <AdjustmentsTab token={token} role={role} staffId={staffId} accounts={accounts} logout={logout} onRefreshAccounts={() => run(load)} />}
       {tab === 'reconcile' && <ReconcileSimTab token={token} role={role} logout={logout} />}
       {tab === 'containers' && <ContainersTab token={token} logout={logout} />}

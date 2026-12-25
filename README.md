@@ -17,13 +17,16 @@ A demo UPI payment app with its own demo bank, built as a student project.
 - Manager can freeze and unfreeze accounts
 - View customers; managers can edit customer details and create staff accounts
 - Daily deposit and transaction reports, plus a manager-only audit log
+- **Containers Lookup** tab — inspect DB-first User containers (by `email` or 10-digit `mobile` number only, with hashed short-TTL Redis snapshot caching) and Bank containers (`SAHY`, `KONK`, `NILA` double-entry balance status, journals, and ledger)
 
 **UPI app** (`/upi`)
 - Email OTP sign-in, card verification, UPI ID and 6-digit UPI PIN
 - Multiple accounts with a selectable primary account
 - Pay by mobile number, UPI ID, QR code or account number + IFSC
 - Self transfer, demo bill payments and recharges
-- Transaction history, bank statement with CSV download
+- Transaction history, bank statement with full-screen filters, Print/PDF export and CSV download
+- **Merchant Sales & Soundbox view** — today's server-confirmed net/gross/refunded sales, live voice alerts (Web Speech API), sales CSV export and one-tap receipt refund access
+- **Self-service account unfreeze** — OTP-verified customer unfreeze requests reviewed and approved/rejected by bank managers in Staff Ops
 - Scratch card cashback
 - Messages between users
 - Request money, pay or decline incoming requests, and split bills with friends
@@ -42,13 +45,14 @@ A demo UPI payment app with its own demo bank, built as a student project.
 
 | Part | Used |
 |---|---|
-| Frontend | React, Vite |
-| Backend | Node.js, Express |
-| Database | MongoDB (Mongoose) |
-| Rate limits and OTP codes | Redis |
+| Frontend | React 19, Vite 6 |
+| Backend | Node.js 22+, Express 5 |
+| Database | MongoDB (Mongoose 9) |
+| Rate limits, OTPs & snapshot cache | Redis |
 | Email (OTP) | Brevo transactional email API |
 | Authentication | JWT, bcrypt |
 | QR codes | qrcode, jsQR |
+| CI | GitHub Actions (`npm test` on `mongo:8` replica set + client builds) |
 
 UPI sign-in uses a one-time code emailed through Brevo to the address saved on the customer's demo bank profile.
 
@@ -56,6 +60,8 @@ UPI sign-in uses a one-time code emailed through Brevo to the address saved on t
 
 ```text
 paysphere/
+  .github/workflows/ci.yml        GitHub Actions CI (server tests on mongo:8 replica set + client builds)
+  docs/system-design.md           Visual Mermaid architecture diagrams & concept coverage matrix
   render.yaml                     Render Blueprint (API + customer & staff static sites)
   client/                         React 19 + Vite (builds dist-customer & dist-staff)
     .env.example                  Client env template (VITE_API_URL, VITE_APP)
@@ -63,8 +69,8 @@ paysphere/
     src/
       main.jsx                    Entrypoint selecting Bank, Admin, or UPI by route/app
       pages/                      Bank.jsx (/), Admin.jsx (/admin), Upi.jsx (/upi)
-      screens/                    UPI screens (Home, Pay, History, Rewards, Profile, Bills, Scan, MyQr, Money, Chat, ...)
-      components/                 Shared UI (PinPad, Sheet, Receipt, StaffOps, StatementView, FixedDeposits, Icon, Shell)
+      screens/                    UPI screens (Home, Pay, History [lazy], MerchantHub [lazy], Statement, Rewards, Profile, Bills, Scan, MyQr, Money, Chat, ...)
+      components/                 Shared UI (PinPad, Sheet, Receipt, TransactionRows, StaffOps, StatementView, FixedDeposits, Icon, Shell)
       lib/                        API, caching (cache.js), PWA (pwa.js), QR, CSV, settings, hooks
       styles/                     style.css (shared + Bank/Staff), upi.css (UPI app)
   server/                         Express 5 API + Modular Demo NPCI Switch
@@ -74,20 +80,21 @@ paysphere/
       app.js                      Express app (security, compression, hostGate, routes, error handler)
       config/                     redis.js, pubsub.js (optional multi-instance fan-out)
       middleware/                 auth.js, rateLimit.js, security.js
-      models/                     Mongoose schemas, append-only guards & compound indexes
+      models/                     Mongoose 9 schemas, append-only guards & compound indexes
       routes/                     bank, admin, adminOps, upi, appLock, pay, qr, safety, rewards, more, realtime, webhooks
       services/
         psp/                      payerPsp.js (signs ReqPay / ReqRefund / ReqReturn envelopes)
         switch/                   npciSwitch.js, envelope.js, recovery.js, circuitBreaker.js
         banks/                    bankNode.js, bankRegistry.js (isolated SAHY / KONK / NILA ledgers)
         providers/                demoBank.js, httpBank.js (pluggable bank rail adapters)
+        containers.js             DB-first User & Bank containers, Redis snapshot cache, refund double-log verifier
         ledger.js                 Double-entry journal posting & balance verifier
         reconciler.js             Idempotent pending recovery & daily balance report
         jobQueue.js               Bounded-concurrency async queue with retries & dedup
         autopay.js                AutoPay & scheduled-payment runner
         risk.js, simulator.js, otp.js, email.js, appLock.js, bankService.js
       utils/                      cache.js, bankProtocol.js, clock.js, paymentStates.js, qr.js, schedule.js, lib.js
-      scripts/                    seed.js (staff accounts), demo.js (sample customers & merchants)
+      scripts/                    seed.js (staff accounts), demo.js (sample customers & merchants), mockBankServer.js (standalone external HTTP bank)
     test/                         Unit & integration tests (node --test)
 ```
 
@@ -284,8 +291,8 @@ PaySphere implements a server-authoritative demo Payment Verification System usi
 | Area | Routes |
 |---|---|
 | Verification & QR | `GET /upi/payments/:txnId`, `POST /upi/payments/:txnId/verify`, `POST /upi/qr`, `POST /upi/qr/merchant`, `POST /upi/qr/verify`, `GET /upi/qr/mine`, `POST /upi/qr/:tr/revoke` |
-| Safety, Disputes & Refunds | `GET /upi/blocked`, `POST /upi/block`, `DELETE /upi/block/:upiId`, `POST /upi/accounts/:accountId/freeze`, `GET, POST /upi/disputes`, `POST /upi/disputes/:ticketId/consent`, `GET /upi/refunds`, `POST /upi/payments/:txnId/refund` |
-| Staff Ops | `GET /admin/transactions`, `GET /admin/transactions/:txnId`, `GET /admin/disputes`, `POST /admin/disputes/:ticketId/resolve`, `GET, POST /admin/adjustments`, `POST /admin/adjustments/:id/{approve,reject}`, `GET /admin/reports/reconciliation`, `POST /admin/reconcile/run`, `GET, POST /admin/simulator`, `POST /admin/simulator/duplicate`, `POST /admin/clock` |
+| Safety, Disputes & Refunds | `GET /upi/blocked`, `POST /upi/block`, `DELETE /upi/block/:upiId`, `POST /upi/accounts/:accountId/freeze`, `GET /upi/unfreeze-requests`, `POST /upi/accounts/:accountId/unfreeze/otp`, `POST /upi/accounts/:accountId/unfreeze-request`, `GET, POST /upi/disputes`, `POST /upi/disputes/:ticketId/consent`, `GET /upi/refunds`, `POST /upi/payments/:txnId/refund` |
+| Staff Ops | `GET /admin/transactions`, `GET /admin/transactions/:txnId`, `GET /admin/disputes`, `POST /admin/disputes/:ticketId/resolve`, `GET /admin/unfreeze-requests`, `POST /admin/unfreeze-requests/:id/{approve,reject}`, `GET, POST /admin/adjustments`, `POST /admin/adjustments/:id/{approve,reject}`, `GET /admin/reports/reconciliation`, `GET /admin/reports/settlement`, `POST /admin/reconcile/run`, `GET /admin/containers/user`, `GET /admin/containers/bank/:bankCode`, `GET, POST /admin/simulator`, `POST /admin/simulator/duplicate`, `POST /admin/clock` |
 
 ### On-screen UPI & App PIN Keypad
 

@@ -1,6 +1,8 @@
 import { useMemo, useState } from 'react';
 import { rupees } from '../lib/ui.jsx';
+import { useDebouncedValue } from '../lib/useDebounce.js';
 import Receipt from '../components/Receipt.jsx';
+import EmptyState from '../components/EmptyState.jsx';
 import { Rows } from '../components/TransactionRows.jsx';
 
 export { Rows };
@@ -36,6 +38,7 @@ const categoryOf = (row) => {
 export default function History({ rows, token, accounts = [], isMerchant = false, logout, onChanged }) {
   const [filter, setFilter] = useState('All');
   const [query, setQuery] = useState('');
+  const debouncedQuery = useDebouncedValue(query, 200);
   const [selected, setSelected] = useState(null);
 
   const { monthLabel, spentTotal, receivedTotal, categories, topCategory } = useMemo(() => {
@@ -60,7 +63,7 @@ export default function History({ rows, token, accounts = [], isMerchant = false
   }, [rows]);
 
   const { shownCount, groups } = useMemo(() => {
-    const q = query.toLowerCase();
+    const q = debouncedQuery.toLowerCase();
     const shown = rows.filter(FILTERS[filter]).filter((r) =>
       `${r.name} ${r.upiId} ${r.txnId || ''} ${r.rrn || ''} ${r.amountPaise / 100}`.toLowerCase().includes(q));
     return {
@@ -69,7 +72,7 @@ export default function History({ rows, token, accounts = [], isMerchant = false
         .map((group) => [group, shown.filter((r) => dayGroup(r.at) === group)])
         .filter(([, list]) => list.length > 0),
     };
-  }, [rows, filter, query]);
+  }, [rows, filter, debouncedQuery]);
 
   return (
     <>
@@ -89,7 +92,15 @@ export default function History({ rows, token, accounts = [], isMerchant = false
       </section>
       <input placeholder="Search name, UPI ID, txn ID or amount" value={query} onChange={(e) => setQuery(e.target.value)} />
       <div className="row start">{Object.keys(FILTERS).map((f) => <button key={f} className={f === filter ? 'chip on' : 'chip'} onClick={() => setFilter(f)}>{f}</button>)}</div>
-      {shownCount === 0 && <p className="muted">No transactions found</p>}
+      {shownCount === 0 && (
+        <EmptyState
+          icon="search"
+          title="No transactions found"
+          description={query || filter !== 'All' ? 'Try clearing your search or switching filters.' : 'Payments you send and receive will appear here.'}
+          actionLabel={(query || filter !== 'All') ? 'Reset filters' : undefined}
+          onAction={() => { setQuery(''); setFilter('All'); }}
+        />
+      )}
       {groups.map(([group, list]) => (
         <section key={group}><h3>{group}</h3><Rows rows={list} onSelect={setSelected} /></section>
       ))}

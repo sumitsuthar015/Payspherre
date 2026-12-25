@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { api, rupees, useRun, formData, newRequestId } from '../lib/ui.jsx';
 import Icon from '../components/Icon.jsx';
 import PinPad from '../components/PinPad.jsx';
+import PaymentSuccess from '../components/PaymentSuccess.jsx';
 
 // type is "self" (between own accounts) or "bank" (account number + IFSC)
 export default function Transfer({ token, type, accounts, logout, close }) {
@@ -37,6 +38,18 @@ export default function Transfer({ token, type, accounts, logout, close }) {
 
   const fromAcct = accounts.find((a) => a.id === from);
   const back = () => (order && !done ? (setOrder(null), setPin('')) : close());
+
+  if (done?.status === 'success') {
+    return (
+      <PaymentSuccess
+        amountPaise={done.amountPaise}
+        payeeName={done.payeeName || order?.name || 'Recipient'}
+        at={done.createdAt || new Date().toISOString()}
+        autoAdvanceMs={0}
+        onDone={close}
+      />
+    );
+  }
 
   return (
     <div className="pay-screen">

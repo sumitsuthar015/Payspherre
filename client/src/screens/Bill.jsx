@@ -5,6 +5,7 @@ import { cachedFetch } from '../lib/cache.js';
 import Icon from '../components/Icon.jsx';
 import PinPad from '../components/PinPad.jsx';
 import PaymentSuccess from '../components/PaymentSuccess.jsx';
+import Receipt from '../components/Receipt.jsx';
 
 // "preset" comes from the bills screen and skips the steps already chosen there
 export default function Bill({ token, type, preset, accounts, logout, close }) {
@@ -14,6 +15,7 @@ export default function Bill({ token, type, preset, accounts, logout, close }) {
   const [order, setOrder] = useState(null);
   const [pin, setPin] = useState('');
   const [done, setDone] = useState(null);
+  const [showReceipt, setShowReceipt] = useState(false);
   const [busy, setBusy] = useState(false);
   const [account, setAccount] = useState(accounts[0].id);
   const [error, run] = useRun(logout);
@@ -44,7 +46,11 @@ export default function Bill({ token, type, preset, accounts, logout, close }) {
   const confirm = (enteredPin) => {
     run(async () => {
       setBusy(true);
-      try { setDone(await api('/upi/bill', { token, body: { ...order, pin: enteredPin } })); }
+      try {
+        const res = await api('/upi/bill', { token, body: { ...order, pin: enteredPin } });
+        setDone(res);
+        setShowReceipt(res.status !== 'success');
+      }
       catch (e) { setPin(''); throw e; }
       finally { setBusy(false); }
     });
@@ -53,14 +59,36 @@ export default function Bill({ token, type, preset, accounts, logout, close }) {
 
   const acct = order ? accounts.find((a) => a.id === order.accountId) : null;
 
-  if (done?.status === 'success') {
+  if (done) {
+    if (done.status === 'success' && !showReceipt) {
+      return (
+        <PaymentSuccess
+          amountPaise={done.amountPaise}
+          payeeName={done.payeeName || order?.provider || 'Biller'}
+          at={done.createdAt || new Date().toISOString()}
+          autoAdvanceMs={2800}
+          onViewReceipt={() => setShowReceipt(true)}
+          onDone={close}
+        />
+      );
+    }
     return (
-      <PaymentSuccess
-        amountPaise={done.amountPaise}
-        payeeName={done.payeeName || order?.provider || 'Biller'}
-        at={done.createdAt || new Date().toISOString()}
-        autoAdvanceMs={0}
-        onDone={close}
+      <Receipt
+        inline
+        transaction={{
+          ...done,
+          at: done.createdAt || new Date().toISOString(),
+          name: done.payeeName || order?.provider || 'Biller',
+          upiId: '',
+          sent: true,
+          self: false,
+          note: order?.reference || '',
+        }}
+        token={token}
+        accounts={accounts}
+        isMerchant={false}
+        logout={logout}
+        close={close}
       />
     );
   }

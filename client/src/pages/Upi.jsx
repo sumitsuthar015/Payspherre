@@ -527,7 +527,7 @@ function App({ token, logout, signOut, lockApp, pinOn, onPinSet, onPinRemoved, n
             onAllBills={() => setBillsOpen(true)} onAllPeople={() => setSending(true)} onHistory={() => go('history')}
             onPerson={(p) => setChatWith(p)} onMoney={setMoney} onMerchantPay={payPerson} onMerchantHub={() => setMerchantOpen(true)} />
         )}
-        {tab === 'history' && <><PageHead title="Activity" sub="Find payments, recharges, and money you’ve received." /><Suspense fallback={<ScreenFallback />}><History rows={history} token={token} accounts={linked} isMerchant={Boolean(me.merchant)} logout={logout} onChanged={() => run(load)} /></Suspense></>}
+        {tab === 'history' && <><PageHead title="Activity" sub="Find payments, recharges, and money you’ve received." /><Suspense fallback={<ScreenFallback />}><History rows={history} token={token} accounts={linked} isMerchant={Boolean(me.merchant)} logout={logout} onPayAgain={payPerson} onSplit={() => setMoney('split')} onChanged={() => run(load)} /></Suspense></>}
         {tab === 'rewards' && <PageHead title="Rewards" sub="Explore offers and keep track of the ones you save." />}
         {tab === 'rewards' && <Suspense fallback={<ScreenFallback />}><Rewards token={token} account={linked[0]} logout={logout} onBill={openBill} onClaimed={() => run(load)} /></Suspense>}
         {tab === 'profile' && <PageHead title={section === 'accounts' ? 'Bank Accounts' : 'Your profile'} sub={section === 'accounts' ? 'Manage the accounts used for your payments.' : 'Make PaySphere work the way you like.'} />}

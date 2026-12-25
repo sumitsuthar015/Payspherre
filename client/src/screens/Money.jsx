@@ -181,6 +181,21 @@ export default function Money({ token, people, accounts, isMerchant = false, tar
             <span><b>{r.outgoing ? `You asked ${r.name}` : `${r.name} requested`}</b><small>{r.note || (r.splitGroup ? 'Split bill' : 'Money request')} · {new Date(r.at).toLocaleDateString('en-IN')}</small>{!r.outgoing && r.status === 'pending' && <span className="pay-warning-pill">You will PAY{r.verifiedMerchant ? ' · Verified merchant' : ''}{r.mcc ? ` · MCC ${r.mcc}` : ''}</span>}</span>
             <b>{rupees(r.amountPaise)}</b>
             <small className={`request-status ${r.status}`}>{r.status}</small>
+            {r.outgoing && r.status === 'pending' && (
+              <div className="request-actions">
+                <button
+                  type="button"
+                  className="chip"
+                  onClick={() => run(async () => {
+                    await api(`/upi/requests/${r.id}/cancel`, { token, body: {} });
+                    setMessage('Request cancelled');
+                    await load(); onChanged();
+                  })}
+                >
+                  Cancel request
+                </button>
+              </div>
+            )}
             {!r.outgoing && r.status === 'pending' && <div className="request-actions">
               {answering === r.id ? <form className="stack" onSubmit={(e) => startPay(r, e)}>
                 <p className="spoof-alert danger">Approving deducts <b>{rupees(r.amountPaise)}</b> from your account — <b>You will PAY</b>.</p>

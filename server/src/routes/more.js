@@ -321,6 +321,26 @@ more.post('/requests/:id/respond', allow('upi'), async (req, res) => {
   res.json({ status: 'accepted', paymentId: payment.id, txnId });
 });
 
+more.post('/requests/:id/cancel', allow('upi'), async (req, res) => {
+  if (!mongoose.isValidObjectId(req.params.id)) throw new HttpError(400, 'Invalid request id');
+  const updated = await MoneyRequest.findOneAndUpdate(
+    { _id: req.params.id, from: req.user.id, status: 'pending' },
+    { $set: { status: 'cancelled' } },
+    { returnDocument: 'after' },
+  );
+  if (!updated) throw new HttpError(404, 'This request is no longer pending');
+  const { name } = await bankService.getCustomer(req.user.id);
+  await Notification.create({
+    user: updated.to,
+    actor: req.user.id,
+    type: 'request_update',
+    title: 'Request cancelled',
+    body: `${name} cancelled their money request`,
+    request: updated.id,
+  });
+  res.json({ status: 'cancelled' });
+});
+
 export async function loadNotifications(userId) {
   const rows = await Notification.find({ user: userId }).sort({ createdAt: -1 }).limit(40).lean();
   return rows.map((n) => ({ id: String(n._id), type: n.type, title: n.title, body: n.body, requestId: n.request ? String(n.request) : null, read: Boolean(n.readAt), at: n.createdAt }));

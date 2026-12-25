@@ -35,7 +35,7 @@ const categoryOf = (row) => {
   return 'Other';
 };
 
-export default function History({ rows, token, accounts = [], isMerchant = false, logout, onChanged }) {
+export default function History({ rows, token, accounts = [], isMerchant = false, logout, onPayAgain, onSplit, onChanged }) {
   const [filter, setFilter] = useState('All');
   const [query, setQuery] = useState('');
   const debouncedQuery = useDebouncedValue(query, 200);
@@ -111,6 +111,8 @@ export default function History({ rows, token, accounts = [], isMerchant = false
           accounts={accounts}
           isMerchant={isMerchant}
           logout={logout}
+          onPayAgain={onPayAgain ? (upi, nm) => { setSelected(null); onPayAgain(upi, nm); } : undefined}
+          onSplit={onSplit ? () => { setSelected(null); onSplit(); } : undefined}
           onUpdated={onChanged}
           close={() => setSelected(null)}
         />

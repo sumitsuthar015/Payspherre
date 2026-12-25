@@ -217,6 +217,8 @@ function Home({ token, logout, name, upiId, account, accounts = [], isMerchant =
           accounts={accounts.length ? accounts : [account].filter(Boolean)}
           isMerchant={isMerchant}
           logout={logout}
+          onPayAgain={(upi, nm) => { setSelectedTx(null); onMerchantPay?.(upi, nm); }}
+          onSplit={() => { setSelectedTx(null); onMoney?.('split'); }}
           onUpdated={onChanged}
           close={() => setSelectedTx(null)}
         />

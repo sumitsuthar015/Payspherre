@@ -7,6 +7,7 @@ import { loginLimit } from '../middleware/rateLimit.js';
 import { isValidPaise, parseDob, isAdult } from '../utils/lib.js';
 import { invalidateCache } from '../utils/cache.js';
 import { invalidateUserContainer } from '../services/containers.js';
+import { invalidateVpaCache } from '../services/switch/npciSwitch.js';
 import { parsePagination, setPaginationHeaders } from '../utils/pagination.js';
 import * as bankService from '../services/bankService.js';
 
@@ -132,6 +133,7 @@ admin.post('/customers/:id/update', allow('manager'), async (req, res) => {
       if (emailChanged) customer.appPinVersion = (customer.appPinVersion ?? 0) + 1;
       invalidateTokenVersion('customer', customer.id);
     }
+    invalidateVpaCache();
     await customer.save({ session });
 
     const after = {

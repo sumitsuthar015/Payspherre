@@ -324,6 +324,13 @@ test('API payment debits and credits accounts in a database transaction', { skip
   assert.equal(outgoingChatReq.mine, true);
   assert.equal(outgoingChatReq.status, 'pending');
 
+  // Sender can cancel their outgoing pending request (recipient cannot)
+  const wrongCancel = await request(base, `/upi/requests/${friendReq.data.id}/cancel`, { token: senderUpi.token, body: {} });
+  assert.equal(wrongCancel.status, 404);
+  const cancelled = await request(base, `/upi/requests/${friendReq.data.id}/cancel`, { token: receiverUpi.token, body: {} });
+  assert.equal(cancelled.status, 200);
+  assert.equal(cancelled.data.status, 'cancelled');
+
   // Promote receiver to verified merchant to test collect + partial/concurrent refunds
   await Customer.updateOne({ mobile: receiver.mobile }, { $set: { isMerchant: true, merchantVerified: true, merchantCode: '5812' } });
   const merchantReq = await request(base, '/upi/requests', {

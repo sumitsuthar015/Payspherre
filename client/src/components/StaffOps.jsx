@@ -284,27 +284,46 @@ export function DisputesTab({ token, role, logout, onRefreshAccounts }) {
     <div className="ops-stack">
       <section className="card admin-panel">
         <div className="bar">
-          <h2>Disputes &amp; fraud queue</h2>
+          <div className="txn-head-group">
+            <h2>Disputes &amp; fraud queue</h2>
+            <span className="txn-count-pill">{rows.length}</span>
+          </div>
           <button type="button" className="ghost sm-btn" onClick={() => run(load)}>Refresh</button>
         </div>
         {notice && <p className="notice">{notice}</p>}
         {error && <p className="error">{error}</p>}
-        <div className="table-wrap">
-          <table>
-            <thead><tr><th>Ticket</th><th>Txn ID</th><th>Type</th><th>Amount</th><th>Parties</th><th>Status</th><th>Reason</th>{role === 'manager' && <th>Action</th>}</tr></thead>
+        <div className="table-wrap txn-table-wrap">
+          <table className="txn-table">
+            <thead>
+              <tr>
+                <th>Ticket</th>
+                <th>Parties &amp; type</th>
+                <th className="num-col">Amount</th>
+                <th>Status</th>
+                <th>Reason</th>
+                {role === 'manager' && <th className="action-col">Action</th>}
+              </tr>
+            </thead>
             <tbody>
-              {rows.length === 0 && <tr><td colSpan={8} className="muted">No disputes or fraud reports.</td></tr>}
+              {rows.length === 0 && <tr><td colSpan={role === 'manager' ? 6 : 5} className="muted center">No disputes or fraud reports.</td></tr>}
               {rows.map((d) => (
                 <tr key={d.ticketId}>
-                  <td className="mono">{d.ticketId}</td>
-                  <td className="mono">{d.txnId}</td>
-                  <td>{d.type}</td>
-                  <td>{rupees(d.amountPaise)}</td>
-                  <td>{d.raisedByName}{d.counterpartyName ? ` ↔ ${d.counterpartyName}` : ''}</td>
-                  <td><span className={`badge ${d.status === 'RETURNED' || d.status === 'RESOLVED' ? 'ok' : d.status === 'REJECTED' ? 'bad' : ''}`}>{d.status}</span></td>
-                  <td>{d.reason}{d.resolutionNote && <small className="muted"> ({d.resolutionNote})</small>}</td>
+                  <td className="txn-id-cell mono">
+                    <b>{d.ticketId}</b>
+                    <small className="muted">{d.txnId}</small>
+                  </td>
+                  <td className="txn-parties-cell">
+                    <span className="txn-parties-line">{d.raisedByName}{d.counterpartyName ? ` ↔ ${d.counterpartyName}` : ''}</span>
+                    <span className="route-pill">{humanize(d.type)}</span>
+                  </td>
+                  <td className="txn-amount-cell num-col">{rupees(d.amountPaise)}</td>
+                  <td className="txn-state-cell"><span className={`badge ${d.status === 'RETURNED' || d.status === 'RESOLVED' ? 'ok' : d.status === 'REJECTED' ? 'bad' : ''}`}>{humanize(d.status)}</span></td>
+                  <td>
+                    <span className="txn-parties-line">{d.reason}</span>
+                    {d.resolutionNote && <small className="muted">{d.resolutionNote}</small>}
+                  </td>
                   {role === 'manager' && (
-                    <td>
+                    <td className="txn-action-cell action-col">
                       {['OPEN', 'UNDER_REVIEW', 'AWAITING_CONSENT'].includes(d.status) && (
                         <div className="row-actions">
                           <button type="button" className="ghost sm-btn" onClick={() => resolve(d.ticketId, 'UNDER_REVIEW')}>Review</button>
@@ -323,24 +342,43 @@ export function DisputesTab({ token, role, logout, onRefreshAccounts }) {
 
       <section className="card admin-panel">
         <div className="bar">
-          <h2>Account unfreeze requests</h2>
-          <span className="badge">{unfreezeRows.filter((u) => u.status === 'pending').length} pending</span>
+          <div className="txn-head-group">
+            <h2>Account unfreeze requests</h2>
+            <span className="badge">{unfreezeRows.filter((u) => u.status === 'pending').length} pending</span>
+          </div>
         </div>
-        <div className="table-wrap">
-          <table>
-            <thead><tr><th>Request ID</th><th>Customer</th><th>Account</th><th>Reason</th><th>Status</th><th>Requested</th>{role === 'manager' && <th>Action</th>}</tr></thead>
+        <div className="table-wrap txn-table-wrap">
+          <table className="txn-table">
+            <thead>
+              <tr>
+                <th>Request</th>
+                <th>Customer &amp; account</th>
+                <th>Reason</th>
+                <th>Status</th>
+                <th>Date</th>
+                {role === 'manager' && <th className="action-col">Action</th>}
+              </tr>
+            </thead>
             <tbody>
-              {unfreezeRows.length === 0 && <tr><td colSpan={7} className="muted">No account unfreeze requests.</td></tr>}
+              {unfreezeRows.length === 0 && <tr><td colSpan={role === 'manager' ? 6 : 5} className="muted center">No account unfreeze requests.</td></tr>}
               {unfreezeRows.map((u) => (
                 <tr key={u.requestId}>
-                  <td className="mono">{u.requestId}</td>
-                  <td>{u.customerName}<small className="muted" style={{ display: 'block' }}>{u.customerMobile}</small></td>
-                  <td className="mono">{u.bankCode} •••• {u.last4}</td>
-                  <td>{u.reason}{u.decisionNote && <small className="muted"> ({u.decisionNote})</small>}</td>
-                  <td><span className={`badge ${u.status === 'approved' ? 'ok' : u.status === 'rejected' ? 'bad' : ''}`}>{u.status}</span></td>
-                  <td>{new Date(u.createdAt).toLocaleString('en-IN')}</td>
+                  <td className="txn-id-cell mono"><b>{u.requestId}</b></td>
+                  <td className="txn-parties-cell">
+                    <span className="txn-parties-line">{u.customerName} · {u.customerMobile}</span>
+                    <span className="route-pill mono">{u.bankCode} •••• {u.last4}</span>
+                  </td>
+                  <td>
+                    <span className="txn-parties-line">{u.reason}</span>
+                    {u.decisionNote && <small className="muted">{u.decisionNote}</small>}
+                  </td>
+                  <td className="txn-state-cell"><span className={`badge ${u.status === 'approved' ? 'ok' : u.status === 'rejected' ? 'bad' : ''}`}>{humanize(u.status)}</span></td>
+                  <td className="txn-date-cell">
+                    <span>{stampDate(u.createdAt)}</span>
+                    <small className="muted">{stampTime(u.createdAt)}</small>
+                  </td>
                   {role === 'manager' && (
-                    <td>
+                    <td className="txn-action-cell action-col">
                       {u.status === 'pending' && (
                         <div className="row-actions">
                           <button type="button" className="sm-btn" onClick={() => decideUnfreeze(u, 'approve')}>Approve</button>
@@ -419,29 +457,45 @@ export function AdjustmentsTab({ token, role, staffId, accounts, logout, onRefre
 
       <section className="card admin-panel">
         <div className="bar">
-          <h2>Manual adjustment queue</h2>
+          <div className="txn-head-group">
+            <h2>Manual adjustment queue</h2>
+            <span className="txn-count-pill">{rows.length}</span>
+          </div>
           <button type="button" className="ghost sm-btn" onClick={() => run(load)}>Refresh</button>
         </div>
         {notice && <p className="notice">{notice}</p>}
         {error && <p className="error">{error}</p>}
-        <div className="table-wrap">
-          <table>
-            <thead><tr><th>ID</th><th>Account</th><th>Type</th><th>Amount</th><th>Reason</th><th>Requested by</th><th>Status</th>{role === 'manager' && <th>Decision</th>}</tr></thead>
+        <div className="table-wrap txn-table-wrap">
+          <table className="txn-table">
+            <thead>
+              <tr>
+                <th>ID &amp; account</th>
+                <th>Type &amp; reason</th>
+                <th className="num-col">Amount</th>
+                <th>Requested by</th>
+                <th>Status</th>
+                {role === 'manager' && <th className="action-col">Decision</th>}
+              </tr>
+            </thead>
             <tbody>
-              {rows.length === 0 && <tr><td colSpan={8} className="muted">No manual adjustments yet.</td></tr>}
+              {rows.length === 0 && <tr><td colSpan={role === 'manager' ? 6 : 5} className="muted center">No manual adjustments yet.</td></tr>}
               {rows.map((a) => {
                 const isSelf = staffId && a.requestedBy?.id === String(staffId);
                 return (
                   <tr key={a.id}>
-                    <td className="mono">{a.adjustmentId}</td>
-                    <td className="mono">{a.accountNumber}</td>
-                    <td>{a.direction}</td>
-                    <td>{rupees(a.amountPaise)}</td>
-                    <td>{a.reason}</td>
+                    <td className="txn-id-cell mono">
+                      <b>{a.adjustmentId}</b>
+                      <small className="muted">{a.accountNumber}</small>
+                    </td>
+                    <td className="txn-parties-cell">
+                      <span className="txn-parties-line">{a.reason}</span>
+                      <span className="route-pill">{humanize(a.direction)}</span>
+                    </td>
+                    <td className="txn-amount-cell num-col">{rupees(a.amountPaise)}</td>
                     <td>{a.requestedBy?.username || '—'}</td>
-                    <td><span className={`badge ${a.status === 'approved' ? 'ok' : a.status === 'rejected' ? 'bad' : ''}`}>{a.status}</span></td>
+                    <td className="txn-state-cell"><span className={`badge ${a.status === 'approved' ? 'ok' : a.status === 'rejected' ? 'bad' : ''}`}>{humanize(a.status)}</span></td>
                     {role === 'manager' && (
-                      <td>
+                      <td className="txn-action-cell action-col">
                         {a.status === 'pending' && (
                           <div className="row-actions">
                             <button

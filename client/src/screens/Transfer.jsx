@@ -4,12 +4,14 @@ import { api, rupees, useRun, formData, newRequestId } from '../lib/ui.jsx';
 import Icon from '../components/Icon.jsx';
 import PinPad from '../components/PinPad.jsx';
 import PaymentSuccess from '../components/PaymentSuccess.jsx';
+import Receipt from '../components/Receipt.jsx';
 
 // type is "self" (between own accounts) or "bank" (account number + IFSC)
 export default function Transfer({ token, type, accounts, logout, close }) {
   const [order, setOrder] = useState(null);
   const [pin, setPin] = useState('');
   const [done, setDone] = useState(null);
+  const [showReceipt, setShowReceipt] = useState(false);
   const [busy, setBusy] = useState(false);
   const [from, setFrom] = useState(accounts[0].id);
   const [error, run] = useRun(logout);
@@ -30,7 +32,11 @@ export default function Transfer({ token, type, accounts, logout, close }) {
   const confirm = (enteredPin) => {
     run(async () => {
       setBusy(true);
-      try { setDone(await api(self ? '/upi/self' : '/upi/bank-pay', { token, body: { ...order.body, pin: enteredPin } })); }
+      try {
+        const res = await api(self ? '/upi/self' : '/upi/bank-pay', { token, body: { ...order.body, pin: enteredPin } });
+        setDone(res);
+        setShowReceipt(res.status !== 'success');
+      }
       catch (e) { setPin(''); throw e; }
       finally { setBusy(false); }
     });
@@ -39,14 +45,36 @@ export default function Transfer({ token, type, accounts, logout, close }) {
   const fromAcct = accounts.find((a) => a.id === from);
   const back = () => (order && !done ? (setOrder(null), setPin('')) : close());
 
-  if (done?.status === 'success') {
+  if (done) {
+    if (done.status === 'success' && !showReceipt) {
+      return (
+        <PaymentSuccess
+          amountPaise={done.amountPaise}
+          payeeName={done.payeeName || order?.name || 'Recipient'}
+          label={self ? 'Transferred to' : 'Paid to'}
+          at={done.createdAt || new Date().toISOString()}
+          autoAdvanceMs={2800}
+          onViewReceipt={() => setShowReceipt(true)}
+          onDone={close}
+        />
+      );
+    }
     return (
-      <PaymentSuccess
-        amountPaise={done.amountPaise}
-        payeeName={done.payeeName || order?.name || 'Recipient'}
-        at={done.createdAt || new Date().toISOString()}
-        autoAdvanceMs={0}
-        onDone={close}
+      <Receipt
+        inline
+        transaction={{
+          ...done,
+          at: done.createdAt || new Date().toISOString(),
+          name: done.payeeName || order?.name || 'Recipient',
+          upiId: '',
+          sent: true,
+          self,
+        }}
+        token={token}
+        accounts={accounts}
+        isMerchant={false}
+        logout={logout}
+        close={close}
       />
     );
   }

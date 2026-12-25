@@ -33,6 +33,7 @@ export default function Chat({ token, person, accounts = [], isMerchant = false,
   const [payBusy, setPayBusy] = useState(false);
   const [payErr, setPayErr] = useState('');
   const [decliningId, setDecliningId] = useState('');
+  const [cancellingId, setCancellingId] = useState('');
   const [error, run] = useRun(logout);
   const bottom = useRef(null);
   const path = `/upi/chat/${encodeURIComponent(person.upiId)}`;
@@ -142,6 +143,19 @@ export default function Chat({ token, person, accounts = [], isMerchant = false,
     });
   };
 
+  const cancelRequest = (reqItem) => {
+    setCancellingId(reqItem.id);
+    run(async () => {
+      try {
+        await api(`/upi/requests/${reqItem.id}/cancel`, { token, body: {} });
+        await load();
+        onUpdated?.();
+      } finally {
+        setCancellingId('');
+      }
+    });
+  };
+
   const claimReward = useCallback(async (cardId) => {
     const res = await api(`/upi/rewards/${cardId}/claim`, { token, body: {} });
     const rewardPaise = res?.rewardPaise ?? 0;
@@ -184,9 +198,10 @@ export default function Chat({ token, person, accounts = [], isMerchant = false,
           const reqPending = isRequest && m.status === 'pending';
           const reqAccepted = isRequest && m.status === 'accepted';
           const reqDeclined = isRequest && m.status === 'declined';
-          const reqStatusLabel = reqAccepted ? 'Paid' : reqDeclined ? 'Declined' : (m.mine ? 'Waiting' : 'Pending');
-          const reqStatusTone = reqAccepted ? 'ok' : reqDeclined ? 'bad' : 'warn';
-          const reqStatusIcon = reqAccepted ? '✓' : reqDeclined ? '✕' : '◷';
+          const reqCancelled = isRequest && m.status === 'cancelled';
+          const reqStatusLabel = reqAccepted ? 'Paid' : reqDeclined ? 'Declined' : reqCancelled ? 'Cancelled' : (m.mine ? 'Waiting' : 'Pending');
+          const reqStatusTone = reqAccepted ? 'ok' : (reqDeclined || reqCancelled) ? 'bad' : 'warn';
+          const reqStatusIcon = reqAccepted ? '✓' : (reqDeclined || reqCancelled) ? '✕' : '◷';
 
           return (
             <div key={`${m.kind || 'item'}-${m.id}`} className="chat-entry">
@@ -211,6 +226,18 @@ export default function Chat({ token, person, accounts = [], isMerchant = false,
                       {reqStatusLabel} · {fmtTime(m.at)}
                     </span>
                   </div>
+                  {m.mine && reqPending && (
+                    <div className="chat-req-actions">
+                      <button
+                        type="button"
+                        className="chat-pill-btn ghost chat-req-decline"
+                        disabled={cancellingId === m.id}
+                        onClick={() => cancelRequest(m)}
+                      >
+                        {cancellingId === m.id ? 'Cancelling…' : 'Cancel request'}
+                      </button>
+                    </div>
+                  )}
                   {!m.mine && reqPending && (
                     <div className="chat-req-actions">
                       <button
@@ -378,6 +405,8 @@ export default function Chat({ token, person, accounts = [], isMerchant = false,
           accounts={accounts}
           isMerchant={isMerchant}
           logout={logout}
+          onPayAgain={() => { setSelectedTx(null); onPay?.(); }}
+          onSplit={onRequest ? () => { setSelectedTx(null); onRequest(); } : undefined}
           onUpdated={() => { load(); onUpdated?.(); }}
           close={() => setSelectedTx(null)}
         />

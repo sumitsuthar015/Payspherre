@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { api, rupees, newRequestId } from '../lib/ui.jsx';
 import { parseAmountToRupeesString, paiseToInput } from '../lib/qr.js';
+import { renderReceiptPngBlob } from '../lib/receiptImage.js';
 import Icon from './Icon.jsx';
 import PinPad from './PinPad.jsx';
 
@@ -56,6 +57,8 @@ export default function Receipt({
   inline = false,
   onCheckStatus,
   checkingStatus = false,
+  onPayAgain,
+  onSplit,
   logout,
   onUpdated,
   close,
@@ -74,6 +77,7 @@ export default function Receipt({
   const [refundKey, setRefundKey] = useState('');
   const [pin, setPin] = useState('');
   const [busy, setBusy] = useState(false);
+  const [sharing, setSharing] = useState(false);
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
 
@@ -167,16 +171,57 @@ export default function Receipt({
     setTimeout(() => URL.revokeObjectURL(file), 1000);
   };
 
+  const downloadPng = (blob) => {
+    const file = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = file; link.download = `paysphere-receipt-${reference}.png`; link.click();
+    setTimeout(() => URL.revokeObjectURL(file), 1000);
+  };
+
   const shareOrDownload = async () => {
-    if (typeof navigator?.share === 'function') {
-      try {
-        await navigator.share({ title: `Receipt ${reference}`, text: detailsText });
-        return;
-      } catch (e) {
-        if (e?.name === 'AbortError') return;
+    setSharing(true);
+    try {
+      const pngBlob = await renderReceiptPngBlob({
+        amountText: displayAmount(shown.amountPaise),
+        direction,
+        status: shown.status,
+        statusLabel,
+        dateText: stamp(createdDate),
+        bankTitle,
+        rows: [
+          ['UPI transaction ID', reference],
+          [`${shown.sent ? 'To' : 'From'}: ${partyName}`, partyUpi || partyName],
+          shown.switchRefId ? ['Switch reference', shown.switchRefId] : null,
+          switchRoute ? ['Switch route', switchRoute] : null,
+          shown.rrn ? ['RRN', shown.rrn] : null,
+          shown.utr ? ['UTR', shown.utr] : null,
+          shown.responseCode ? ['Response code / state', `${shown.responseCode} · ${shown.state || shown.status}`] : null,
+          shown.note ? ['Note', shown.note] : null,
+        ].filter(Boolean),
+      });
+      const pngFile = new File([pngBlob], `paysphere-receipt-${reference}.png`, { type: 'image/png' });
+      if (typeof navigator?.share === 'function' && (!navigator.canShare || navigator.canShare({ files: [pngFile] }))) {
+        try {
+          await navigator.share({ title: `Receipt ${reference}`, text: detailsText, files: [pngFile] });
+          return;
+        } catch (e) {
+          if (e?.name === 'AbortError') return;
+        }
       }
+      downloadPng(pngBlob);
+    } catch {
+      if (typeof navigator?.share === 'function') {
+        try {
+          await navigator.share({ title: `Receipt ${reference}`, text: detailsText });
+          return;
+        } catch (e) {
+          if (e?.name === 'AbortError') return;
+        }
+      }
+      downloadReceipt();
+    } finally {
+      setSharing(false);
     }
-    downloadReceipt();
   };
 
   const openAction = (nextMode) => {
@@ -318,9 +363,21 @@ export default function Receipt({
                       Issue refund
                     </button>
                   )}
-                  <button type="button" className={shown.status === 'pending' || canRefund ? 'chip' : 'chip on'} onClick={close}>
-                    Done
-                  </button>
+                  {!inline && shown.status === 'success' && !shown.self && onPayAgain && partyUpi && (
+                    <button type="button" className="chip on" onClick={() => onPayAgain(partyUpi, partyName)}>
+                      Pay again
+                    </button>
+                  )}
+                  {!inline && shown.status === 'success' && !shown.self && onSplit && partyUpi && (
+                    <button type="button" className="chip" onClick={() => onSplit({ upiId: partyUpi, name: partyName })}>
+                      Split with friends
+                    </button>
+                  )}
+                  {(inline || !onPayAgain || shown.status !== 'success' || shown.self) && (
+                    <button type="button" className={shown.status === 'pending' || canRefund || (shown.status === 'success' && onPayAgain && !inline) ? 'chip' : 'chip on'} onClick={close}>
+                      Done
+                    </button>
+                  )}
                   {hasActions && (
                     <button type="button" className="chip" onClick={(e) => { e.stopPropagation(); setMenuOpen((prev) => !prev); }}>
                       Need help
@@ -550,8 +607,8 @@ export default function Receipt({
       {mode !== 'REFUND_PIN' && (
         <footer className="rcp-footer">
           <span className="rcp-brand-note">PaySphere · Test only</span>
-          <button type="button" className="ghost sm-btn rcp-share-btn" onClick={shareOrDownload}>
-            Share receipt
+          <button type="button" className="ghost sm-btn rcp-share-btn" disabled={sharing} onClick={shareOrDownload}>
+            {sharing ? 'Preparing…' : 'Share receipt'}
           </button>
         </footer>
       )}

@@ -103,29 +103,61 @@ function signRespPay(reqEnv, payload) {
   });
 }
 
+// Short-TTL cache strictly for VPA identity metadata (never caches account.status / balance / PIN)
+const VPA_CACHE_TTL_MS = 15_000;
+const VPA_CACHE_MAX = 2_000;
+const vpaMetaCache = new Map();
+
+export function invalidateVpaCache() {
+  vpaMetaCache.clear();
+}
+
 // Resolves a UPI ID or 10-digit mobile number to bank routing metadata (never returns balance/PIN)
 export async function resolveVpa(to, excludeCustomerId = null) {
+  const key = String(to || '').toLowerCase();
+  const useCache = process.env.NODE_ENV !== 'test' && !process.env.NODE_TEST_CONTEXT;
+  const cached = useCache ? vpaMetaCache.get(key) : null;
   let profile;
-  if (/^\d{10}$/.test(to)) {
-    const c = await Customer.findOne({ mobile: to }).select('_id').lean();
-    profile = c && (await UpiProfile.findOne({ customer: c._id }).select('customer upiId links.account').lean());
+  let customer;
+
+  if (cached && cached.expiresAt > Date.now()) {
+    profile = cached.profile;
+    customer = cached.customer;
   } else {
-    profile = await UpiProfile.findOne({ upiId: to.toLowerCase() }).select('customer upiId links.account').lean();
+    if (/^\d{10}$/.test(key)) {
+      const c = await Customer.findOne({ mobile: key })
+        .select('name mobile isMerchant merchantCategory merchantDescription merchantCode merchantVerified')
+        .lean();
+      if (c) {
+        customer = { ...c, id: String(c._id) };
+        const p = await UpiProfile.findOne({ customer: c._id }).select('customer upiId links.account').lean();
+        if (p) profile = { ...p, id: String(p._id) };
+      }
+    } else {
+      const p = await UpiProfile.findOne({ upiId: key }).select('customer upiId links.account').lean();
+      if (p) {
+        profile = { ...p, id: String(p._id) };
+        const c = await Customer.findById(p.customer)
+          .select('name mobile isMerchant merchantCategory merchantDescription merchantCode merchantVerified')
+          .lean();
+        if (c) customer = { ...c, id: String(c._id) };
+      }
+    }
+    if (!profile?.links?.length || !customer) throw new HttpError(404, 'No PaySphere user found');
+    if (useCache) {
+      if (vpaMetaCache.size >= VPA_CACHE_MAX) vpaMetaCache.clear();
+      const entry = { profile, customer, expiresAt: Date.now() + VPA_CACHE_TTL_MS };
+      vpaMetaCache.set(profile.upiId.toLowerCase(), entry);
+      if (customer.mobile) vpaMetaCache.set(customer.mobile, entry);
+    }
   }
-  if (!profile?.links?.length) throw new HttpError(404, 'No PaySphere user found');
+
   if (excludeCustomerId && String(profile.customer) === String(excludeCustomerId)) {
     throw new HttpError(400, 'You cannot pay yourself');
   }
-  const customer = await Customer.findById(profile.customer)
-    .select('name mobile isMerchant merchantCategory merchantDescription merchantCode merchantVerified')
-    .lean();
-  if (!customer) throw new HttpError(404, 'No PaySphere user found');
+  // Always read account status fresh so freeze/close takes effect instantaneously
   const account = await resolveAccountRoutingMeta(profile.links[0].account);
-  return {
-    profile: { ...profile, id: String(profile._id) },
-    customer: { ...customer, id: String(customer._id) },
-    account,
-  };
+  return { profile, customer, account };
 }
 
 // Resolves a signed-in customer's own primary UPI routing metadata (for issuing signed QR codes)

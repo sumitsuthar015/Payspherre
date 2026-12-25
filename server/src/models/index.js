@@ -329,7 +329,7 @@ const moneyRequest = new Schema({
   amountPaise: { type: Number, required: true },
   note: { type: String, maxlength: 80, default: '' },
   splitGroup: String,
-  status: { type: String, enum: ['pending', 'accepted', 'declined'], default: 'pending' },
+  status: { type: String, enum: ['pending', 'accepted', 'declined', 'cancelled'], default: 'pending' },
 }, opts);
 moneyRequest.index({ to: 1, status: 1, createdAt: -1 });
 moneyRequest.index({ from: 1, status: 1, createdAt: -1 });

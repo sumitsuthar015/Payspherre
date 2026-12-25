@@ -54,6 +54,20 @@ export const isValidPaise = (v) => Number.isSafeInteger(v) && v > 0 && v <= 100_
 export const makeUpiId = (name, suffix) =>
   `${name.toLowerCase().replace(/[^a-z]/g, '').slice(0, 12) || 'user'}.${suffix}@paysphere`;
 
+export const UPI_HANDLES = Object.freeze(['paysphere', 'sahy', 'konk', 'nila']);
+const RESERVED_ALIASES = new Set(['admin', 'support', 'paysphere', 'npci', 'bank', 'staff', 'system', 'official', 'help', 'root']);
+
+export function normalizeCustomUpiId(rawAlias, rawHandle = 'paysphere') {
+  const alias = String(rawAlias || '').trim().toLowerCase();
+  const handle = String(rawHandle || 'paysphere').trim().toLowerCase().replace(/^@/, '');
+  if (!UPI_HANDLES.includes(handle)) return { ok: false, error: `Choose handle: ${UPI_HANDLES.map((h) => `@${h}`).join(', ')}` };
+  if (!/^[a-z0-9][a-z0-9._-]{2,23}$/.test(alias)) {
+    return { ok: false, error: 'Alias must be 3–24 letters, digits, dots, hyphens, or underscores' };
+  }
+  if (RESERVED_ALIASES.has(alias)) return { ok: false, error: 'This alias is reserved' };
+  return { ok: true, upiId: `${alias}@${handle}` };
+}
+
 export const cardMatches = (card, last6, expiry) => card.number.slice(-6) === last6 && card.expiry === expiry;
 export const isPin = (v) => typeof v === 'string' && /^\d{6}$/.test(v);
 
@@ -96,4 +110,52 @@ export function demoBill(provider, reference, now = new Date()) {
   const month = now.toLocaleString('en-IN', { month: 'long', year: 'numeric', timeZone: 'Asia/Kolkata' });
   const seed = [...`${provider}${reference}${month}`].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7);
   return { month, units: 60 + (seed % 240), amountPaise: (60 + (seed % 240)) * 850 };
+}
+
+// Pure BBPS reminder calculator from a user's past successful bill payments
+export function computeBillReminders(pastBills = [], paidThisMonthKeys = new Set(), now = new Date()) {
+  const providerType = new Map();
+  for (const [type, cfg] of Object.entries(BILLERS)) {
+    if (!['electricity', 'water', 'broadband', 'mobile', 'dth'].includes(type)) continue;
+    for (const p of cfg.providers) providerType.set(p, type);
+  }
+  const istNow = new Date(now.getTime() + 330 * 60_000);
+  const year = istNow.getUTCFullYear();
+  const monthIdx = istNow.getUTCMonth();
+  const todayDay = istNow.getUTCDate();
+  const todayUtcMs = Date.UTC(year, monthIdx, todayDay) - 330 * 60_000;
+
+  const seen = new Set();
+  const reminders = [];
+  for (const row of pastBills) {
+    const provider = row.payeeName;
+    const reference = row.note;
+    const type = providerType.get(provider);
+    if (!type || !reference) continue;
+    const dedupKey = `${provider}|${reference}`;
+    if (seen.has(dedupKey)) continue;
+    seen.add(dedupKey);
+    if (paidThisMonthKeys.has(dedupKey)) continue;
+
+    // Deterministic monthly due day (1..28) per consumer account
+    const seed = [...dedupKey].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 13);
+    const dueDay = 1 + (seed % 28);
+    const dueUtcMs = Date.UTC(year, monthIdx, dueDay) - 330 * 60_000;
+    const daysLeft = Math.round((dueUtcMs - todayUtcMs) / 86_400_000);
+    const cfg = BILLERS[type];
+    const bill = cfg.mode === 'bill' ? demoBill(provider, reference, now) : null;
+    const status = daysLeft < 0 ? 'overdue' : daysLeft === 0 ? 'due_today' : daysLeft <= 7 ? 'due_soon' : 'upcoming';
+    reminders.push({
+      type,
+      title: cfg.title,
+      provider,
+      reference,
+      amountPaise: bill ? bill.amountPaise : row.amountPaise,
+      month: bill ? bill.month : istNow.toLocaleString('en-IN', { month: 'long', year: 'numeric', timeZone: 'UTC' }),
+      dueAt: new Date(dueUtcMs).toISOString(),
+      daysLeft,
+      status,
+    });
+  }
+  return reminders.sort((a, b) => a.daysLeft - b.daysLeft).slice(0, 5);
 }

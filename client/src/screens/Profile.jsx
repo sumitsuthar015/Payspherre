@@ -196,6 +196,167 @@ function UnfreezeSheet({ account, token, logout, onSubmitted, close }) {
   );
 }
 
+function UpiHandlesSheet({ me, token, logout, onRefresh, close }) {
+  const handles = me.handles?.length ? me.handles : ['paysphere', 'sahy', 'konk', 'nila'];
+  const [primary, setPrimary] = useState(me.upiId || '');
+  const [aliases, setAliases] = useState(me.aliases || []);
+  const [mapperOn, setMapperOn] = useState(me.phoneMapperEnabled !== false);
+  const [aliasInput, setAliasInput] = useState('');
+  const [handle, setHandle] = useState(handles[0]);
+  const [copiedId, setCopiedId] = useState('');
+  const [msg, setMsg] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, run] = useRun(logout);
+
+  useEffect(() => {
+    setPrimary(me.upiId || '');
+    setAliases(me.aliases || []);
+    setMapperOn(me.phoneMapperEnabled !== false);
+  }, [me.upiId, me.aliases, me.phoneMapperEnabled]);
+
+  const copy = (id) => {
+    navigator.clipboard?.writeText(id).catch(() => {});
+    setCopiedId(id);
+    setTimeout(() => setCopiedId(''), 1400);
+  };
+
+  const toggleMapper = (next) => run(async () => {
+    const prev = mapperOn;
+    setMapperOn(next);
+    setMsg('');
+    try {
+      const res = await api('/upi/phone-mapper', { token, body: { enabled: next } });
+      setMapperOn(Boolean(res.phoneMapperEnabled));
+      setMsg(res.phoneMapperEnabled ? 'Mobile number payments enabled.' : 'Mobile number payments paused. Payers must use a UPI ID.');
+      onRefresh?.();
+    } catch (e) {
+      setMapperOn(prev);
+      throw e;
+    }
+  });
+
+  const addAlias = (e) => {
+    e.preventDefault();
+    run(async () => {
+      setBusy(true);
+      setMsg('');
+      try {
+        const res = await api('/upi/aliases', { token, body: { alias: aliasInput.trim().toLowerCase(), handle } });
+        setAliases(res.aliases || []);
+        setAliasInput('');
+        setMsg(`Added ${res.added}. Payments route to your primary bank account.`);
+        onRefresh?.();
+      } finally { setBusy(false); }
+    });
+  };
+
+  const makePrimary = (alias) => run(async () => {
+    setBusy(true);
+    setMsg('');
+    try {
+      const res = await api('/upi/aliases/primary', { token, body: { alias } });
+      setPrimary(res.upiId);
+      setAliases(res.aliases || []);
+      setMsg(`${res.upiId} is now your primary UPI ID.`);
+      onRefresh?.();
+    } finally { setBusy(false); }
+  });
+
+  const removeAlias = (alias) => run(async () => {
+    const prev = aliases;
+    setMsg('');
+    setAliases((curr) => curr.filter((a) => a !== alias));
+    try {
+      const res = await api(`/upi/aliases/${encodeURIComponent(alias)}`, { token, method: 'DELETE' });
+      setAliases(res.aliases || []);
+      setMsg(`Removed ${alias}.`);
+      onRefresh?.();
+    } catch (e) {
+      setAliases(prev);
+      throw e;
+    }
+  });
+
+  const cleanAlias = aliasInput.trim().toLowerCase();
+  const formattedMobile = me.mobile ? `+91 ${me.mobile.slice(0, 5)} ${me.mobile.slice(5)}` : '';
+
+  return (
+    <Sheet title="UPI IDs & mobile mapper" close={close}>
+      <div className="stack">
+        <label className="setting-toggle upi-mapper-row">
+          <span className="setting-copy">
+            <b>Receive via mobile number</b>
+            <small>{mapperOn ? `Anyone can pay ${formattedMobile} directly` : `Paused — payers must use your UPI ID`}</small>
+          </span>
+          <input
+            className="setting-switch"
+            type="checkbox"
+            role="switch"
+            checked={mapperOn}
+            disabled={busy}
+            onChange={(e) => toggleMapper(e.target.checked)}
+          />
+        </label>
+
+        <div className="upi-handles-list">
+          {primary && (
+            <div className="upi-handle-item primary">
+              <div className="upi-handle-meta">
+                <b className="mono">{primary}</b>
+                <em className="primary-tag">Primary</em>
+              </div>
+              <button type="button" className="chip" onClick={() => copy(primary)}>
+                {copiedId === primary ? 'Copied' : 'Copy'}
+              </button>
+            </div>
+          )}
+          {aliases.map((a) => (
+            <div className="upi-handle-item" key={a}>
+              <div className="upi-handle-meta">
+                <b className="mono">{a}</b>
+              </div>
+              <div className="upi-handle-actions">
+                <button type="button" className="chip" disabled={busy} onClick={() => makePrimary(a)}>Set primary</button>
+                <button type="button" className="chip danger" disabled={busy} onClick={() => removeAlias(a)}>Remove</button>
+              </div>
+            </div>
+          ))}
+        </div>
+
+        {aliases.length < 5 ? (
+          <form className="stack upi-handle-form" onSubmit={addAlias}>
+            <b>Add custom UPI ID</b>
+            <div className="upi-handle-inputs">
+              <input
+                name="alias"
+                value={aliasInput}
+                onChange={(e) => setAliasInput(e.target.value.toLowerCase().replace(/[^a-z0-9._-]/g, '').slice(0, 24))}
+                placeholder="your.name"
+                pattern="[a-z0-9][a-z0-9._-]{2,23}"
+                aria-label="Custom UPI alias"
+                required
+              />
+              <select value={handle} onChange={(e) => setHandle(e.target.value)} aria-label="UPI handle">
+                {handles.map((h) => <option key={h} value={h}>@{h}</option>)}
+              </select>
+            </div>
+            {cleanAlias && (
+              <small className="muted mono">Preview: {cleanAlias}@{handle}</small>
+            )}
+            <button disabled={busy || cleanAlias.length < 3}>{busy ? 'Adding…' : 'Add UPI ID'}</button>
+            <small className="muted">Up to 5 extra IDs. All route to your primary linked bank account.</small>
+          </form>
+        ) : (
+          <small className="muted">Maximum of 5 extra UPI IDs reached. Remove one to add another.</small>
+        )}
+
+        {msg && <p className="notice">{msg}</p>}
+        {error && <p className="error">{error}</p>}
+      </div>
+    </Sheet>
+  );
+}
+
 export default function Profile({ me, accounts, verifiedBalances = {}, onHideBalance, onAdd, onBalance, onPrimary, onStatement, onRefresh, logout, token, signOut, lockApp, pinOn, onPinSet, onPinRemoved, section }) {
   const [open, setOpen] = useState(null); // which panel is showing
   const [selectedAcct, setSelectedAcct] = useState(null);
@@ -262,6 +423,7 @@ export default function Profile({ me, accounts, verifiedBalances = {}, onHideBal
     { icon: 'alert', tone: 'amber', label: 'Disputes & tickets', action: () => setOpen('disputes') },
   ];
   const paymentsMenu = [
+    { icon: 'at', tone: 'sky', label: 'UPI IDs & mobile mapper', meta: `${(me.upiId ? 1 : 0) + (me.aliases?.length || 0)} ID${me.aliases?.length ? 's' : ''}`, metaTone: 'primary', action: () => setOpen('handles') },
     { icon: 'repeat', tone: 'teal', label: 'AutoPay mandates', meta: activeMandates ? `${activeMandates} active` : 'None', metaTone: activeMandates ? 'primary' : 'muted', action: () => setOpen('autopay') },
     { icon: 'calendar', tone: 'sky', label: 'Scheduled payments', action: () => setOpen('scheduled') },
     { icon: 'cash', tone: 'indigo', label: 'Daily limit', meta: '₹1,00,000', metaTone: 'muted', action: () => setOpen('limit') },
@@ -436,6 +598,7 @@ export default function Profile({ me, accounts, verifiedBalances = {}, onHideBal
       </div>
       </>}
       {open === 'applock' && <AppLockPanel token={token} pinSet={pinOn} logout={logout} close={close} onPinSet={onPinSet} onPinRemoved={onPinRemoved} onLockNow={lockApp} />}
+      {open === 'handles' && <UpiHandlesSheet me={me} token={token} logout={logout} onRefresh={onRefresh} close={close} />}
       {open === 'disputes' && <DisputesSheet token={token} accounts={accounts} logout={logout} onRefresh={onRefresh} close={close} />}
       {open === 'blocked' && <BlockedSheet token={token} logout={logout} close={close} />}
 

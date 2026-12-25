@@ -1,12 +1,13 @@
 // Self transfer, pay to bank account, statement, people and messages
 import { Router } from 'express';
 import mongoose from 'mongoose';
-import { Customer, UpiProfile, Payment, Message, MoneyRequest, Notification, BlockedPayee } from '../models/index.js';
+import { Customer, UpiProfile, Payment, Message, MoneyRequest, Notification, BlockedPayee, GiftCard } from '../models/index.js';
 import { allow, str, HttpError } from '../middleware/auth.js';
 import { attempt } from '../middleware/rateLimit.js';
 import { isValidPaise } from '../utils/lib.js';
 import { PAYMENT_STATES, PER_PAYMENT_LIMIT, newTxnId } from '../utils/paymentStates.js';
 import { recordPaymentEvent } from '../services/ledger.js';
+import { formatGiftCard } from '../services/giftCards.js';
 import { assertDailyLimit, checkPin, readIdempotencyKey, send, settle } from './pay.js';
 import * as bankService from '../services/bankService.js';
 
@@ -115,6 +116,59 @@ more.get('/people', allow('upi'), async (req, res) => {
   res.json(await loadPeople(req.user.id));
 });
 
+const escapeRx = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+// Privacy-safe directory search by name or UPI ID/alias (never exposes mobile numbers or emails)
+more.get('/people/search', allow('upi'), async (req, res) => {
+  const q = typeof req.query.q === 'string' ? req.query.q.trim().slice(0, 60) : '';
+  if (q.length < 2) return res.json([]);
+  await attempt(`people-search:${req.user.id}`, 60);
+  const rx = new RegExp(escapeRx(q), 'i');
+
+  const [byName, byUpi] = await Promise.all([
+    Customer.find({ _id: { $ne: req.user.id }, name: rx })
+      .select('_id name isMerchant merchantVerified')
+      .limit(12)
+      .lean(),
+    UpiProfile.find({
+      customer: { $ne: req.user.id },
+      'links.0': { $exists: true },
+      $or: [{ upiId: rx }, { aliases: rx }],
+    })
+      .select('customer upiId')
+      .limit(12)
+      .lean(),
+  ]);
+
+  const byNameIds = byName.map((c) => c._id);
+  const byUpiIds = byUpi.map((p) => p.customer);
+  const [nameProfiles, upiCustomers] = await Promise.all([
+    byNameIds.length
+      ? UpiProfile.find({ customer: { $in: byNameIds }, 'links.0': { $exists: true } }).select('customer upiId').lean()
+      : [],
+    byUpiIds.length
+      ? Customer.find({ _id: { $in: byUpiIds } }).select('_id name isMerchant merchantVerified').lean()
+      : [],
+  ]);
+
+  const customerMap = new Map([...byName, ...upiCustomers].map((c) => [String(c._id), c]));
+  const profileMap = new Map([...nameProfiles, ...byUpi].map((p) => [String(p.customer), p]));
+
+  const results = [];
+  for (const [custId, profile] of profileMap.entries()) {
+    const cust = customerMap.get(custId);
+    if (!cust || custId === req.user.id) continue;
+    results.push({
+      name: cust.name,
+      upiId: profile.upiId,
+      isMerchant: Boolean(cust.isMerchant),
+      verifiedMerchant: Boolean(cust.isMerchant && cust.merchantVerified),
+    });
+    if (results.length >= 10) break;
+  }
+  res.json(results);
+});
+
 async function findPeer(upiId, myId) {
   const profile = await UpiProfile.findOne({ upiId: upiId.toLowerCase() });
   if (!profile || String(profile.customer) === myId) throw new HttpError(404, 'Person not found');
@@ -130,10 +184,36 @@ more.get('/chat/:upiId', allow('upi'), async (req, res) => {
     MoneyRequest.find({ $or: [{ from: me, to: peer }, { from: peer, to: me }] }).sort({ createdAt: -1 }).limit(50),
     Customer.findById(peer).select('isMerchant merchantVerified merchantCode').lean(),
   ]);
+  const giftCardIds = [
+    ...messages.filter((m) => m.type === 'gift_card' && m.giftCard).map((m) => m.giftCard),
+    ...payments.filter((p) => p.rewardGiftCard).map((p) => p.rewardGiftCard),
+  ];
+  const giftCards = giftCardIds.length
+    ? await GiftCard.find({ _id: { $in: giftCardIds } }).lean()
+    : [];
+  const giftCardById = new Map(giftCards.map((gc) => [String(gc._id), formatGiftCard(gc, me)]));
+
   res.json([
-    ...messages.map((m) => ({ id: m.id, kind: 'message', at: m.createdAt, mine: String(m.from) === me, text: m.text })),
+    ...messages.map((m) => {
+      if (m.type === 'gift_card' && m.giftCard) {
+        const card = giftCardById.get(String(m.giftCard));
+        if (card) {
+          return {
+            id: m.id,
+            kind: 'gift_card',
+            at: m.createdAt,
+            mine: String(m.from) === me,
+            text: m.text || '',
+            giftCard: card,
+          };
+        }
+      }
+      return { id: m.id, kind: 'message', at: m.createdAt, mine: String(m.from) === me, text: m.text };
+    }),
     ...payments.map((p) => {
       const mine = String(p.payer) === me;
+      const rewardGc = mine && p.rewardGiftCard ? (giftCardById.get(String(p.rewardGiftCard)) || null) : null;
+      const rewardType = mine ? (rewardGc ? 'gift_card' : p.rewardType || (p.rewardPaise != null ? 'cash' : null)) : null;
       return {
         id: p.id,
         kind: 'payment',
@@ -144,7 +224,9 @@ more.get('/chat/:upiId', allow('upi'), async (req, res) => {
         note: p.note || '',
         status: p.status || 'success',
         rewardEligible: mine && (p.status || 'success') === 'success' && !p.self && p.amountPaise >= 10_000,
-        rewardPaise: mine ? (p.rewardPaise ?? null) : null,
+        rewardType,
+        rewardPaise: mine ? (rewardGc ? 0 : (p.rewardPaise ?? null)) : null,
+        rewardGiftCard: rewardGc,
       };
     }),
     ...requests.map((r) => {

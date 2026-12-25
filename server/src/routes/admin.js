@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import bcrypt from 'bcryptjs';
 import mongoose from 'mongoose';
-import { Staff, Customer, Account, Ledger, DepositRequest, Payment, AuditLog } from '../models/index.js';
+import { Staff, Customer, Account, Ledger, DepositRequest, Payment, AuditLog, UnfreezeRequest, Notification } from '../models/index.js';
 import { sign, allow, str, HttpError, invalidateTokenVersion } from '../middleware/auth.js';
 import { loginLimit } from '../middleware/rateLimit.js';
 import { isValidPaise, parseDob, isAdult } from '../utils/lib.js';
@@ -276,6 +276,30 @@ admin.post('/accounts/:id/status', allow('manager'), async (req, res) => {
     ownerId = String(a.customer);
     await a.save({ session });
     await audit(req.user.id, 'account.status', 'account', a.id, `Changed account status to ${status}`, { previous, status }, session);
+
+    // Keep self-service unfreeze queue in sync when a manager reactivates the account directly
+    if (status === 'active') {
+      const pendingUnfreezes = await UnfreezeRequest.find({ account: a._id, status: 'pending' }).session(session);
+      if (pendingUnfreezes.length) {
+        const now = new Date();
+        await UnfreezeRequest.updateMany(
+          { _id: { $in: pendingUnfreezes.map((u) => u._id) }, status: 'pending' },
+          { $set: { status: 'approved', decidedBy: req.user.id, decidedAt: now, decisionNote: 'Account unfrozen directly by manager' } },
+          { session },
+        );
+        const last4 = a.accountNumber.slice(-4);
+        await Notification.create(
+          pendingUnfreezes.map((u) => ({
+            user: u.customer,
+            actor: u.customer,
+            type: 'security',
+            title: 'Account unfrozen',
+            body: `Your unfreeze request ${u.requestId} for account ending ${last4} was completed.`,
+          })),
+          { session, ordered: true },
+        );
+      }
+    }
   });
   await invalidateUserContainer(ownerId);
   res.json({ ok: true });

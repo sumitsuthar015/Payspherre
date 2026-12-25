@@ -601,6 +601,22 @@ adminOps.get('/unfreeze-requests', allow('employee', 'manager'), async (req, res
     .populate('account', 'bankCode accountNumber status')
     .populate('decidedBy', 'username role')
     .lean();
+
+  // Auto-resolve orphaned pending requests whose account is already active (e.g. unfrozen before this sync fix)
+  const stale = rows.filter((r) => r.status === 'pending' && r.account?.status === 'active');
+  if (stale.length) {
+    const now = clockNow();
+    await UnfreezeRequest.updateMany(
+      { _id: { $in: stale.map((r) => r._id) }, status: 'pending' },
+      { $set: { status: 'approved', decidedAt: now, decisionNote: 'Account already active' } },
+    );
+    for (const r of stale) {
+      r.status = 'approved';
+      r.decidedAt = now;
+      r.decisionNote = 'Account already active';
+    }
+  }
+
   res.json(rows.map((r) => ({
     id: String(r._id),
     requestId: r.requestId,

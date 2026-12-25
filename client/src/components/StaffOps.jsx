@@ -346,6 +346,7 @@ export function DisputesTab({ token, role, logout, onRefreshAccounts }) {
             <h2>Account unfreeze requests</h2>
             <span className="badge">{unfreezeRows.filter((u) => u.status === 'pending').length} pending</span>
           </div>
+          <button type="button" className="ghost sm-btn" onClick={() => run(load)}>Refresh</button>
         </div>
         <div className="table-wrap txn-table-wrap">
           <table className="txn-table">

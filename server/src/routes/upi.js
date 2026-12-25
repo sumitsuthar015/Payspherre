@@ -4,8 +4,9 @@ import { randomInt } from 'node:crypto';
 import { UpiProfile, Mandate, Customer } from '../models/index.js';
 import { sign, signLock, allow, str, HttpError, invalidateTokenVersion } from '../middleware/auth.js';
 import { attempt, checkSecretAttempt, failSecretAttempt, clearSecretAttempt } from '../middleware/rateLimit.js';
-import { makeUpiId, isPin, isValidPaise, isAdult } from '../utils/lib.js';
+import { makeUpiId, normalizeCustomUpiId, UPI_HANDLES, isPin, isValidPaise, isAdult } from '../utils/lib.js';
 import * as bankService from '../services/bankService.js';
+import { invalidateVpaCache } from '../services/switch/npciSwitch.js';
 import { checkPin, findPayee, loadHistory } from './pay.js';
 import { loadPeople, loadNotifications } from './more.js';
 import { nextMandateDate } from '../utils/schedule.js';
@@ -94,6 +95,9 @@ async function loadMe(userId) {
     mobile: customer.mobile,
     appPinSet: Boolean(hasPin),
     upiId: profile?.upiId ?? null,
+    aliases: profile?.aliases ?? [],
+    phoneMapperEnabled: profile?.phoneMapperEnabled !== false,
+    handles: UPI_HANDLES,
     merchant: customer.isMerchant ? { category: customer.merchantCategory, description: customer.merchantDescription } : null,
     accounts: accounts.sort((a, b) => rank(a) - rank(b)).map((a) => ({ ...a, linked: order.includes(a.id) })),
   };
@@ -286,4 +290,92 @@ upi.post('/primary', allow('upi'), async (req, res) => {
   await profile.save();
   await invalidateUserContainer(req.user.id);
   res.json({ ok: true });
+});
+
+const MAX_SECONDARY_ALIASES = 5;
+
+upi.post('/aliases', allow('upi'), async (req, res) => {
+  const profile = await UpiProfile.findOne({ customer: req.user.id });
+  if (!profile) throw new HttpError(404, 'Link a bank account first');
+  const currentAliases = profile.aliases || [];
+  if (currentAliases.length >= MAX_SECONDARY_ALIASES) {
+    throw new HttpError(409, `You can add at most ${MAX_SECONDARY_ALIASES} extra UPI IDs`);
+  }
+  const normalized = normalizeCustomUpiId(req.body.alias, req.body.handle);
+  if (!normalized.ok) throw new HttpError(400, normalized.error);
+  const { upiId } = normalized;
+  if (profile.upiId === upiId || currentAliases.includes(upiId)) {
+    throw new HttpError(409, 'You already own this UPI ID');
+  }
+  const taken = await UpiProfile.exists({ $or: [{ upiId }, { aliases: upiId }] });
+  if (taken) throw new HttpError(409, 'This UPI ID is already taken');
+  try {
+    const updated = await UpiProfile.findOneAndUpdate(
+      { _id: profile._id, $expr: { $lt: [{ $size: { $ifNull: ['$aliases', []] } }, MAX_SECONDARY_ALIASES] } },
+      { $addToSet: { aliases: upiId } },
+      { returnDocument: 'after' },
+    ).select('upiId aliases').lean();
+    if (!updated) throw new HttpError(409, `You can add at most ${MAX_SECONDARY_ALIASES} extra UPI IDs`);
+    invalidateVpaCache();
+    await invalidateUserContainer(req.user.id);
+    res.status(201).json({ upiId: updated.upiId, added: upiId, aliases: updated.aliases || [] });
+  } catch (err) {
+    if (err.code === 11000) throw new HttpError(409, 'This UPI ID is already taken');
+    throw err;
+  }
+});
+
+upi.delete('/aliases/:alias', allow('upi'), async (req, res) => {
+  const alias = str(req.params.alias, 'alias').toLowerCase();
+  const profile = await UpiProfile.findOne({ customer: req.user.id }).select('upiId aliases');
+  if (!profile) throw new HttpError(404, 'Link a bank account first');
+  if (profile.upiId === alias) {
+    throw new HttpError(400, 'Primary UPI ID cannot be removed. Set another alias as primary first.');
+  }
+  if (!(profile.aliases || []).includes(alias)) throw new HttpError(404, 'UPI alias not found');
+  const updated = await UpiProfile.findOneAndUpdate(
+    { _id: profile._id },
+    { $pull: { aliases: alias } },
+    { returnDocument: 'after' },
+  ).select('upiId aliases').lean();
+  invalidateVpaCache();
+  await invalidateUserContainer(req.user.id);
+  res.json({ upiId: updated.upiId, aliases: updated.aliases || [] });
+});
+
+upi.post('/aliases/primary', allow('upi'), async (req, res) => {
+  const alias = str(req.body.alias, 'alias').toLowerCase();
+  const profile = await UpiProfile.findOne({ customer: req.user.id });
+  if (!profile) throw new HttpError(404, 'Link a bank account first');
+  if (profile.upiId === alias) {
+    return res.json({ upiId: profile.upiId, aliases: profile.aliases || [] });
+  }
+  if (!(profile.aliases || []).includes(alias)) throw new HttpError(404, 'UPI alias not found');
+  const prevPrimary = profile.upiId;
+  profile.upiId = alias;
+  profile.aliases = [prevPrimary, ...profile.aliases.filter((a) => a !== alias)];
+  try {
+    await profile.save();
+  } catch (err) {
+    if (err.code === 11000) throw new HttpError(409, 'This UPI ID is already taken');
+    throw err;
+  }
+  invalidateVpaCache();
+  await invalidateUserContainer(req.user.id);
+  res.json({ upiId: profile.upiId, aliases: profile.aliases || [] });
+});
+
+upi.post('/phone-mapper', allow('upi'), async (req, res) => {
+  if (typeof req.body.enabled !== 'boolean') {
+    throw new HttpError(400, 'Specify whether mobile number payments should be enabled');
+  }
+  const updated = await UpiProfile.findOneAndUpdate(
+    { customer: req.user.id },
+    { $set: { phoneMapperEnabled: req.body.enabled } },
+    { returnDocument: 'after' },
+  ).select('phoneMapperEnabled').lean();
+  if (!updated) throw new HttpError(404, 'Link a bank account first');
+  invalidateVpaCache();
+  await invalidateUserContainer(req.user.id);
+  res.json({ phoneMapperEnabled: updated.phoneMapperEnabled !== false });
 });

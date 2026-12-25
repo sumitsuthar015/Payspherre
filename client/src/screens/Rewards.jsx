@@ -147,6 +147,17 @@ function paintFoil(ctx, w, h, isBill) {
   ctx.restore();
 }
 
+const isCardOpened = (c) => c.rewardPaise !== null || Boolean(c.rewardGiftCard);
+
+const BRAND_BG = {
+  amazon: 'linear-gradient(135deg, #1f2937 0%, #374151 58%, #b45309 100%)',
+  spotify: 'linear-gradient(135deg, #052e16 0%, #14532d 55%, #16a34a 100%)',
+  coffee: 'linear-gradient(135deg, #451a03 0%, #78350f 55%, #b45309 100%)',
+  foodbox: 'linear-gradient(135deg, #7c2d12 0%, #c2410c 55%, #ea580c 100%)',
+  cinema: 'linear-gradient(135deg, #2e1065 0%, #581c87 55%, #7c3aed 100%)',
+  paysphere: 'linear-gradient(135deg, #0f172a 0%, #1e3a8a 52%, #2563eb 100%)',
+};
+
 export default function Rewards({ token, account, logout, onBill, onClaimed }) {
   const [cards, setCards] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -167,26 +178,45 @@ export default function Rewards({ token, account, logout, onBill, onClaimed }) {
 
   const claimCard = useCallback(async (cardId) => {
     const res = await api(`/upi/rewards/${cardId}/claim`, { token, body: {} });
-    const rewardPaise = res?.rewardPaise ?? 0;
-    setCards((prev) => prev.map((c) => (c.id === cardId ? { ...c, rewardPaise } : c)));
+    const rewardType = res?.rewardType || (res?.rewardGiftCard ? 'gift_card' : 'cash');
+    const rewardPaise = rewardType === 'cash' ? (res?.rewardPaise ?? 0) : 0;
+    const rewardGiftCard = res?.rewardGiftCard || null;
+    setCards((prev) => prev.map((c) => (
+      c.id === cardId ? { ...c, rewardType, rewardPaise, rewardGiftCard } : c
+    )));
     if (onClaimed) onClaimed();
-    return rewardPaise;
+    return { rewardType, rewardPaise, rewardGiftCard };
   }, [token, onClaimed]);
 
-  const { total, readyCount, claimedCount, visibleCards } = useMemo(() => {
+  const redeemVoucher = useCallback(async (gcId) => {
+    const res = await api(`/upi/gift-cards/${gcId}/redeem`, { token, body: {} });
+    const updated = res?.card || null;
+    if (updated) {
+      setCards((prev) => prev.map((c) => (
+        c.rewardGiftCard?.id === gcId ? { ...c, rewardGiftCard: updated } : c
+      )));
+    }
+    if (onClaimed) onClaimed();
+    return updated;
+  }, [token, onClaimed]);
+
+  const { total, gcCount, readyCount, claimedCount, visibleCards } = useMemo(() => {
     let totalSum = 0;
     let readyN = 0;
+    let gcN = 0;
     for (const c of cards) {
-      if (c.rewardPaise === null) readyN += 1;
-      else totalSum += c.rewardPaise;
+      if (!isCardOpened(c)) readyN += 1;
+      else if (c.rewardGiftCard) gcN += 1;
+      else totalSum += c.rewardPaise || 0;
     }
     const filtered = filter === 'ready'
-      ? cards.filter((c) => c.rewardPaise === null)
+      ? cards.filter((c) => !isCardOpened(c))
       : filter === 'claimed'
-        ? cards.filter((c) => c.rewardPaise !== null)
+        ? cards.filter((c) => isCardOpened(c))
         : cards;
     return {
       total: totalSum,
+      gcCount: gcN,
       readyCount: readyN,
       claimedCount: cards.length - readyN,
       visibleCards: filtered,
@@ -212,6 +242,7 @@ export default function Rewards({ token, account, logout, onBill, onClaimed }) {
         </div>
         <small>
           Credited to {account.bankCode} •• {account.last4}
+          {gcCount > 0 ? ` · ${gcCount} gift ${gcCount === 1 ? 'card' : 'cards'} won` : ''}
           {claimedCount > 0 ? ` · ${claimedCount} claimed` : ''}
         </small>
       </div>
@@ -265,21 +296,41 @@ export default function Rewards({ token, account, logout, onBill, onClaimed }) {
       ) : (
         <div className="cards">
           {visibleCards.map((c, idx) => {
-            const opened = c.rewardPaise !== null;
+            const opened = isCardOpened(c);
+            const gc = c.rewardGiftCard;
             const dateText = fmtShortDate(c.at);
             return (
               <button
                 key={c.id}
                 type="button"
                 style={{ '--stagger': `${Math.min(idx, 8) * 35}ms` }}
-                className={`reward ${opened ? 'opened' : 'unopened'}`}
+                className={`reward ${opened ? 'opened' : 'unopened'}${gc ? ' gift-won' : ''}`}
                 onClick={() => setActiveCard(c)}
               >
                 {!opened && <span className="reward-badge">Tap to scratch</span>}
-                <i className={`bubble ${opened ? 'ok' : 'foil-icon'}`}>
-                  <Icon name={opened ? 'cash' : c.bill ? 'bolt' : 'gift'} />
-                </i>
-                <b>{opened ? `${fmtRupees(c.rewardPaise)} won` : c.bill ? 'Bill reward' : 'Reward card'}</b>
+                {gc && (
+                  <span className={`reward-badge ${gc.status === 'redeemed' ? 'done' : 'gc'}`}>
+                    {gc.status === 'redeemed' ? 'Redeemed' : 'Redeem'}
+                  </span>
+                )}
+                {gc ? (
+                  <i className="bubble reward-gc-emblem" style={{ background: BRAND_BG[gc.brand] || BRAND_BG.paysphere }}>
+                    {gc.monogram || 'G'}
+                  </i>
+                ) : (
+                  <i className={`bubble ${opened ? 'ok' : 'foil-icon'}`}>
+                    <Icon name={opened ? 'cash' : c.bill ? 'bolt' : 'gift'} />
+                  </i>
+                )}
+                <b>
+                  {gc
+                    ? `${gc.brandName} ${fmtRupees(gc.amountPaise)}`
+                    : opened
+                      ? `${fmtRupees(c.rewardPaise)} won`
+                      : c.bill
+                        ? 'Bill reward'
+                        : 'Reward card'}
+                </b>
                 <small>{c.from}{dateText ? ` · ${dateText}` : ''}</small>
               </button>
             );
@@ -303,6 +354,7 @@ export default function Rewards({ token, account, logout, onBill, onClaimed }) {
         <ScratchCardDialog
           card={activeCard}
           onClaim={claimCard}
+          onRedeem={redeemVoucher}
           onClose={closeModal}
         />
       )}
@@ -310,27 +362,34 @@ export default function Rewards({ token, account, logout, onBill, onClaimed }) {
   );
 }
 
-// Native modal dialog with real HiDPI canvas scratching, claim-on-first-scratch, peel & confetti burst
-export function ScratchCardDialog({ card, onClaim, onClose }) {
-  const alreadyOpened = card.rewardPaise !== null;
+// Native modal dialog with real HiDPI canvas scratching, random cash or brand gift card reveal & redeem
+export function ScratchCardDialog({ card, onClaim, onRedeem, onClose }) {
+  const alreadyOpened = isCardOpened(card);
   const dialogRef = useRef(null);
   const canvasRef = useRef(null);
   const stageRef = useRef(null);
   const onClaimRef = useRef(onClaim);
   const onCloseRef = useRef(onClose);
   const claimingRef = useRef(false);
-  const wonRef = useRef(alreadyOpened ? card.rewardPaise : null);
+  const initialPrize = alreadyOpened
+    ? (card.rewardGiftCard
+      ? { rewardType: 'gift_card', rewardPaise: 0, rewardGiftCard: card.rewardGiftCard }
+      : { rewardType: 'cash', rewardPaise: card.rewardPaise, rewardGiftCard: null })
+    : null;
+  const wonRef = useRef(initialPrize);
   const drawingRef = useRef(false);
   const lastPtRef = useRef(null);
   const moveTickRef = useRef(0);
   const scratchedEnoughRef = useRef(alreadyOpened);
 
-  const [won, setWon] = useState(alreadyOpened ? card.rewardPaise : null);
-  const [shown, setShown] = useState(alreadyOpened ? card.rewardPaise : 0);
+  const [won, setWon] = useState(initialPrize);
+  const [shown, setShown] = useState(initialPrize?.rewardType === 'cash' ? initialPrize.rewardPaise : 0);
   const [claiming, setClaiming] = useState(false);
+  const [redeeming, setRedeeming] = useState(false);
   const [revealed, setRevealed] = useState(alreadyOpened);
   const [percent, setPercent] = useState(alreadyOpened ? 100 : 0);
   const [claimError, setClaimError] = useState('');
+  const [redeemError, setRedeemError] = useState('');
 
   onClaimRef.current = onClaim;
   onCloseRef.current = onClose;
@@ -389,18 +448,19 @@ export function ScratchCardDialog({ card, onClaim, onClose }) {
     paint();
   }, [alreadyOpened, card.bill]);
 
-  // Animated count-up once revealed (instant when prefers-reduced-motion is enabled)
+  // Animated count-up once revealed for cash rewards (instant when prefers-reduced-motion is enabled)
   useEffect(() => {
-    if (!revealed || won === null) return undefined;
+    if (!revealed || !won || won.rewardType !== 'cash') return undefined;
+    const target = won.rewardPaise ?? 0;
     if (alreadyOpened || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
-      setShown(won);
+      setShown(target);
       return undefined;
     }
     const start = performance.now();
     let frame;
     const tick = (now) => {
       const t = Math.min((now - start) / 650, 1);
-      setShown(Math.round(won * (1 - (1 - t) ** 3)));
+      setShown(Math.round(target * (1 - (1 - t) ** 3)));
       if (t < 1) frame = requestAnimationFrame(tick);
     };
     const timer = setTimeout(() => { frame = requestAnimationFrame(tick); }, 180);
@@ -413,9 +473,16 @@ export function ScratchCardDialog({ card, onClaim, onClose }) {
     setClaiming(true);
     setClaimError('');
     try {
-      const amount = await onClaimRef.current(card.id);
-      wonRef.current = amount;
-      setWon(amount);
+      const raw = await onClaimRef.current(card.id);
+      const prize = typeof raw === 'number'
+        ? { rewardType: 'cash', rewardPaise: raw, rewardGiftCard: null }
+        : {
+          rewardType: raw?.rewardType || (raw?.rewardGiftCard ? 'gift_card' : 'cash'),
+          rewardPaise: raw?.rewardPaise ?? 0,
+          rewardGiftCard: raw?.rewardGiftCard || null,
+        };
+      wonRef.current = prize;
+      setWon(prize);
       if (scratchedEnoughRef.current) setRevealed(true);
     } catch (e) {
       setClaimError(e.message || 'Could not claim this reward right now');
@@ -424,6 +491,25 @@ export function ScratchCardDialog({ card, onClaim, onClose }) {
       setClaiming(false);
     }
   }, [alreadyOpened, card.id]);
+
+  const handleRedeem = async () => {
+    const gc = won?.rewardGiftCard;
+    if (!gc || !onRedeem || gc.status !== 'active') return;
+    setRedeeming(true);
+    setRedeemError('');
+    try {
+      const updated = await onRedeem(gc.id);
+      if (updated) {
+        const nextPrize = { ...won, rewardGiftCard: updated };
+        wonRef.current = nextPrize;
+        setWon(nextPrize);
+      }
+    } catch (e) {
+      setRedeemError(e.message || 'Could not redeem gift card right now');
+    } finally {
+      setRedeeming(false);
+    }
+  };
 
   const measureCleared = useCallback(() => {
     const canvas = canvasRef.current;
@@ -517,7 +603,9 @@ export function ScratchCardDialog({ card, onClaim, onClose }) {
     await startClaimIfNeeded();
   };
 
-  const showConfetti = revealed && !alreadyOpened && (won ?? 0) > 0;
+  const wonGc = won?.rewardType === 'gift_card' ? won.rewardGiftCard : null;
+  const wonCash = won?.rewardType === 'cash' ? (won.rewardPaise ?? 0) : 0;
+  const showConfetti = revealed && !alreadyOpened && (Boolean(wonGc) || wonCash > 0);
   const dateText = fmtShortDate(card.at);
 
   return createPortal(
@@ -569,10 +657,22 @@ export function ScratchCardDialog({ card, onClaim, onClose }) {
                     <small className="prize-err-tag">Unavailable</small>
                     <p className="prize-err">{claimError}</p>
                   </>
+                ) : wonGc ? (
+                  <div className="prize-gc">
+                    <span className="prize-gc-emblem" style={{ background: BRAND_BG[wonGc.brand] || BRAND_BG.paysphere }} aria-hidden="true">
+                      {wonGc.monogram || 'G'}
+                    </span>
+                    <small>{wonGc.brandName} Gift Card</small>
+                    <strong>{fmtRupees(wonGc.amountPaise)}</strong>
+                    <code className="prize-gc-code">{wonGc.code}</code>
+                    <span className={`prize-gc-status ${wonGc.status}`}>
+                      {wonGc.status === 'redeemed' ? '✓ Redeemed' : wonGc.status === 'expired' ? 'Expired' : 'Test voucher · Active'}
+                    </span>
+                  </div>
                 ) : won !== null ? (
                   <>
                     <span className="prize-seal" aria-hidden="true"><Icon name="check" /></span>
-                    <small>{won > 0 ? 'Cashback won' : 'Better luck next time'}</small>
+                    <small>{wonCash > 0 ? 'Cashback won' : 'Better luck next time'}</small>
                     <strong>{fmtRupees(shown)}</strong>
                     <span>From {card.from}{dateText ? ` · ${dateText}` : ''}</span>
                   </>
@@ -620,12 +720,34 @@ export function ScratchCardDialog({ card, onClaim, onClose }) {
             <button type="button" className="reveal-action-primary" onClick={() => requestClose(true)} autoFocus>
               Close
             </button>
+          ) : wonGc ? (
+            <>
+              <p>
+                {wonGc.status === 'redeemed'
+                  ? `${fmtRupees(wonGc.amountPaise)} credited to your primary bank account`
+                  : `You won ${/^[aeiou]/i.test(wonGc.brandName) ? 'an' : 'a'} ${wonGc.brandName} gift card!`}
+              </p>
+              {redeemError && <p className="error">{redeemError}</p>}
+              {wonGc.status === 'active' && onRedeem && (
+                <button type="button" className="reveal-action-primary" disabled={redeeming} onClick={handleRedeem}>
+                  {redeeming ? 'Redeeming…' : `Redeem ${fmtRupees(wonGc.amountPaise)}`}
+                </button>
+              )}
+              <button
+                type="button"
+                className={wonGc.status === 'active' && onRedeem ? 'reveal-action-ghost' : 'reveal-action-primary'}
+                onClick={() => requestClose(true)}
+                autoFocus={wonGc.status !== 'active' || !onRedeem}
+              >
+                Done
+              </button>
+            </>
           ) : (
             <>
               <p>
                 {alreadyOpened
                   ? 'Already credited to your primary account'
-                  : won > 0
+                  : wonCash > 0
                     ? 'Cashback credited to your primary account'
                     : 'Better luck next time!'}
               </p>

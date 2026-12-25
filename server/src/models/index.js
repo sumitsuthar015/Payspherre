@@ -28,7 +28,11 @@ const customer = new Schema({
   merchantDescription: String,
   merchantCode: String, // 4-digit MCC (e.g. 5812 restaurants, 5411 grocery)
   merchantVerified: { type: Boolean, default: false },
+  referralCode: { type: String, unique: true, sparse: true, uppercase: true, trim: true },
+  referredBy: { type: Schema.Types.ObjectId, ref: 'Customer' },
+  referralRewardedAt: Date,
 }, opts);
+customer.index({ referredBy: 1 });
 customer.index({ isMerchant: 1, name: 1 });
 customer.index({ createdAt: -1 });
 export const Customer = model('Customer', customer);
@@ -109,6 +113,7 @@ export const SYSTEM_ACCOUNTS = Object.freeze([
   'DEPOSIT_POOL',
   'BILLER_POOL',
   'CASHBACK_POOL',
+  'GIFT_CARD_POOL',
   'COMPENSATION_POOL',
   'FD_POOL',
   'ADJUSTMENT_POOL',
@@ -123,6 +128,8 @@ export const JOURNAL_PURPOSES = Object.freeze([
   'BILL_PAYMENT',
   'DEPOSIT',
   'CASHBACK',
+  'GIFT_CARD_BUY',
+  'GIFT_CARD_REDEEM',
   'FD_OPEN',
   'FD_CLOSE',
   'REFUND',
@@ -202,11 +209,15 @@ depositRequest.index({ status: 1, createdAt: -1 });
 depositRequest.index({ createdAt: -1 });
 export const DepositRequest = model('DepositRequest', depositRequest);
 
-export const UpiProfile = model('UpiProfile', new Schema({
+const upiProfile = new Schema({
   customer: { ...ref('Customer'), unique: true },
-  upiId: { type: String, required: true, unique: true },
+  upiId: { type: String, required: true, unique: true, lowercase: true, trim: true },
+  aliases: { type: [String], default: [] },
+  phoneMapperEnabled: { type: Boolean, default: true },
   links: [{ account: ref('Account'), pinHash: { type: String, required: true } }],
-}, opts));
+}, opts);
+upiProfile.index({ aliases: 1 }, { unique: true, sparse: true });
+export const UpiProfile = model('UpiProfile', upiProfile);
 
 const mandate = new Schema({
   owner: ref('Customer'),
@@ -274,7 +285,9 @@ const payment = new Schema({
   reason: String,
   requestId: { type: String, required: true },
   self: Boolean, // transfer between the user's own accounts
-  rewardPaise: Number, // set once the scratch card is opened
+  rewardPaise: Number, // set once the scratch card is opened (cash amount, or 0 for gift card reward)
+  rewardType: { type: String, enum: ['cash', 'gift_card'] },
+  rewardGiftCard: { type: Schema.Types.ObjectId, ref: 'GiftCard' },
   debitJournalId: String,
   creditJournalId: String,
   reversalJournalId: String,
@@ -314,10 +327,35 @@ paymentEvent.index({ payment: 1, createdAt: 1 });
 makeAppendOnly(paymentEvent, 'PaymentEvent');
 export const PaymentEvent = model('PaymentEvent', paymentEvent);
 
+const giftCard = new Schema({
+  code: { type: String, required: true, unique: true, uppercase: true, trim: true },
+  brand: { type: String, required: true },
+  brandName: { type: String, required: true },
+  amountPaise: { type: Number, required: true, min: 10_000, max: 1_000_000 },
+  sender: ref('Customer'),
+  recipient: { type: Schema.Types.ObjectId, ref: 'Customer' },
+  senderAccount: { type: Schema.Types.ObjectId, ref: 'Account' },
+  source: { type: String, enum: ['chat', 'reward'], default: 'chat' },
+  note: { type: String, maxlength: 80, default: '' },
+  status: { type: String, enum: ['active', 'redeemed', 'expired'], default: 'active' },
+  message: { type: Schema.Types.ObjectId, ref: 'Message' },
+  buyTxnId: { type: String, required: true },
+  redeemTxnId: String,
+  requestId: { type: String, required: true },
+  expiresAt: { type: Date, required: true },
+  redeemedAt: Date,
+}, opts);
+giftCard.index({ sender: 1, requestId: 1 }, { unique: true });
+giftCard.index({ sender: 1, recipient: 1, createdAt: -1 });
+giftCard.index({ recipient: 1, status: 1, createdAt: -1 });
+export const GiftCard = model('GiftCard', giftCard);
+
 const message = new Schema({
   from: ref('Customer'),
   to: ref('Customer'),
-  text: { type: String, required: true, maxlength: 300 },
+  type: { type: String, enum: ['text', 'gift_card'], default: 'text' },
+  text: { type: String, maxlength: 300, default: '' },
+  giftCard: { type: Schema.Types.ObjectId, ref: 'GiftCard' },
 }, opts);
 message.index({ from: 1, to: 1, createdAt: -1 });
 message.index({ to: 1, createdAt: -1 });
@@ -338,7 +376,7 @@ export const MoneyRequest = model('MoneyRequest', moneyRequest);
 const notification = new Schema({
   user: ref('Customer'),
   actor: ref('Customer'),
-  type: { type: String, enum: ['payment', 'request', 'request_update', 'message', 'autopay', 'autopay_failed', 'scheduled', 'scheduled_failed', 'reward', 'dispute', 'refund', 'security'], required: true },
+  type: { type: String, enum: ['payment', 'request', 'request_update', 'message', 'gift_card', 'gift_card_redeemed', 'autopay', 'autopay_failed', 'scheduled', 'scheduled_failed', 'reward', 'dispute', 'refund', 'security'], required: true },
   title: { type: String, required: true },
   body: { type: String, required: true },
   request: { type: Schema.Types.ObjectId, ref: 'MoneyRequest' },

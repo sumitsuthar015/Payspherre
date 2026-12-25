@@ -30,6 +30,7 @@ import { now as clockNow, reversalDeadlineFor, calculateLateCompensationPaise } 
 import { istMidnight } from '../../utils/schedule.js';
 import { recordPaymentEvent, transitionPayment } from '../ledger.js';
 import { assessPaymentRisk } from '../risk.js';
+import { awardReferralIfEligible } from '../referrals.js';
 import { getBankNode, resolveAccountRoutingMeta } from '../banks/bankRegistry.js';
 import {
   createSignedEnvelope,
@@ -130,11 +131,18 @@ export async function resolveVpa(to, excludeCustomerId = null) {
         .lean();
       if (c) {
         customer = { ...c, id: String(c._id) };
-        const p = await UpiProfile.findOne({ customer: c._id }).select('customer upiId links.account').lean();
-        if (p) profile = { ...p, id: String(p._id) };
+        const p = await UpiProfile.findOne({ customer: c._id }).select('customer upiId aliases phoneMapperEnabled links.account').lean();
+        if (p) {
+          if (p.phoneMapperEnabled === false) {
+            throw new HttpError(404, 'Phone number payments are disabled by this user. Use their UPI ID.');
+          }
+          profile = { ...p, id: String(p._id) };
+        }
       }
     } else {
-      const p = await UpiProfile.findOne({ upiId: key }).select('customer upiId links.account').lean();
+      const p = await UpiProfile.findOne({ $or: [{ upiId: key }, { aliases: key }] })
+        .select('customer upiId aliases phoneMapperEnabled links.account')
+        .lean();
       if (p) {
         profile = { ...p, id: String(p._id) };
         const c = await Customer.findById(p.customer)
@@ -148,7 +156,8 @@ export async function resolveVpa(to, excludeCustomerId = null) {
       if (vpaMetaCache.size >= VPA_CACHE_MAX) vpaMetaCache.clear();
       const entry = { profile, customer, expiresAt: Date.now() + VPA_CACHE_TTL_MS };
       vpaMetaCache.set(profile.upiId.toLowerCase(), entry);
-      if (customer.mobile) vpaMetaCache.set(customer.mobile, entry);
+      for (const alias of profile.aliases || []) vpaMetaCache.set(alias.toLowerCase(), entry);
+      if (customer.mobile && profile.phoneMapperEnabled !== false) vpaMetaCache.set(customer.mobile, entry);
     }
   }
 
@@ -688,6 +697,8 @@ export async function handleReqPay(reqEnv) {
     const resp = signRespPay(reqEnv, serializePayment(completed));
     queueHop(resp, { responseCode: RESPONSE_CODES.SUCCESS, status: 'SUCCESS', latencyMs: Date.now() - startedAll });
     await flushHopBuffer(hopBuffer);
+    // Award referral bonus asynchronously after payment commits (zero payment latency impact)
+    setImmediate(() => { awardReferralIfEligible(payerId, completed._id, amountPaise).catch(() => {}); });
     return resp;
   }
 

@@ -1,8 +1,9 @@
-import { memo, useMemo, useState } from 'react';
+import { memo, useEffect, useMemo, useState } from 'react';
 import Icon from '../components/Icon.jsx';
 import Receipt from '../components/Receipt.jsx';
-import { rupees } from '../lib/ui.jsx';
+import { api, rupees } from '../lib/ui.jsx';
 import { Rows } from '../components/TransactionRows.jsx';
+import ReferralAndStreak from '../components/ReferralAndStreak.jsx';
 import MerchantList from './MerchantList.jsx';
 
 export const initialsOf = (name) => name.trim().split(/\s+/).map((w) => w[0]).slice(0, 2).join('').toUpperCase();
@@ -38,8 +39,51 @@ export function CardHead({ title, action, onAction }) {
   );
 }
 
+const BILL_ICON = {
+  electricity: ['bolt', 'tone-amber'],
+  water: ['drop', 'tone-sky'],
+  broadband: ['wifi', 'tone-indigo'],
+  mobile: ['phone', 'tone-sky'],
+  dth: ['tv', 'tone-rose'],
+};
+
+const reminderKey = (r) => `${r.provider}|${r.reference}`;
+
+function reminderLabel(r) {
+  if (r.daysLeft < 0) return `Overdue ${Math.abs(r.daysLeft)}d`;
+  if (r.daysLeft === 0) return 'Due today';
+  if (r.daysLeft === 1) return 'Due tomorrow';
+  if (r.daysLeft <= 7) return `Due in ${r.daysLeft}d`;
+  return `Due ${new Date(r.dueAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}`;
+}
+
 function Home({ token, logout, name, upiId, account, accounts = [], isMerchant = false, onChanged, history, people, merchants, onTransfer, onBalance, onScan, onSend, onPerson, onHistory, onBill, onAllBills, onAllPeople, onMoney, onMerchantPay, onMerchantHub, onRewards, onMyQr }) {
   const [selectedTx, setSelectedTx] = useState(null);
+  const [reminders, setReminders] = useState([]);
+  const [dismissed, setDismissed] = useState(() => {
+    try { return JSON.parse(sessionStorage.getItem('ps-dismissed-reminders') || '[]'); } catch { return []; }
+  });
+
+  useEffect(() => {
+    let active = true;
+    api('/upi/bills/reminders', { token })
+      .then((rows) => { if (active && Array.isArray(rows)) setReminders(rows); })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [token, history.length]);
+
+  const dismissReminder = (key) => {
+    setDismissed((prev) => {
+      const next = prev.includes(key) ? prev : [...prev, key];
+      try { sessionStorage.setItem('ps-dismissed-reminders', JSON.stringify(next)); } catch { /* ignore */ }
+      return next;
+    });
+  };
+
+  const visibleReminders = useMemo(
+    () => reminders.filter((r) => !dismissed.includes(reminderKey(r))).slice(0, 3),
+    [reminders, dismissed],
+  );
   const { greeting, monthLabel, monthOut, monthIn } = useMemo(() => {
     const now = new Date();
     const hour = now.getHours();
@@ -114,6 +158,37 @@ function Home({ token, logout, name, upiId, account, accounts = [], isMerchant =
           </div>
         </div>
       </div>
+
+      {visibleReminders.length > 0 && (
+        <section className="bill-reminders home-area-reminders" aria-label="Upcoming bill reminders">
+          {visibleReminders.map((r) => {
+            const key = reminderKey(r);
+            const [icon, tone] = BILL_ICON[r.type] || ['bills', 'tone-teal'];
+            const statusCls = r.status === 'overdue' ? 'overdue' : r.status === 'due_today' || r.status === 'due_soon' ? 'soon' : 'upcoming';
+            const preset = {
+              provider: r.provider,
+              reference: r.reference,
+              ...((r.type === 'mobile' || r.type === 'broadband') && r.amountPaise ? { amountPaise: r.amountPaise } : {}),
+            };
+            return (
+              <div key={key} className={`bill-reminder ${statusCls}`}>
+                <span className={`bill-reminder-icon ${tone}`} aria-hidden="true"><Icon name={icon} /></span>
+                <div className="bill-reminder-copy">
+                  <div className="bill-reminder-top">
+                    <b>{r.provider}</b>
+                    <em className={`bill-due-pill ${statusCls}`}>{reminderLabel(r)}</em>
+                  </div>
+                  <small>{r.reference} · {rupees(r.amountPaise)}</small>
+                </div>
+                <button type="button" className="bill-reminder-pay" onClick={() => onBill(r.type, preset)}>Pay bill</button>
+                <button type="button" className="bill-reminder-dismiss" aria-label={`Dismiss ${r.provider} reminder`} onClick={() => dismissReminder(key)}>
+                  <Icon name="close" />
+                </button>
+              </div>
+            );
+          })}
+        </section>
+      )}
 
       {/* Contacts & Bills come right BEFORE Recent activity on both mobile and desktop */}
       <section className="panel home-area-contacts">
@@ -210,6 +285,8 @@ function Home({ token, logout, name, upiId, account, accounts = [], isMerchant =
           <MerchantList token={token} logout={logout} merchants={merchants} onPay={onMerchantPay} />
         </div>
       )}
+
+      <ReferralAndStreak token={token} logout={logout} refreshKey={history.length} className="home-area-referrals" />
       {selectedTx && (
         <Receipt
           transaction={selectedTx}

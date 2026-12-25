@@ -10,6 +10,7 @@ import { pay } from './routes/pay.js';
 import { qr } from './routes/qr.js';
 import { safety } from './routes/safety.js';
 import { rewards } from './routes/rewards.js';
+import { giftCards } from './routes/giftCards.js';
 import { more } from './routes/more.js';
 import { realtime } from './routes/realtime.js';
 import { webhooks } from './routes/webhooks.js';
@@ -85,6 +86,7 @@ export function createApp() {
   app.use('/api/upi', safety);
   app.use('/api/upi', pay);
   app.use('/api/upi', rewards);
+  app.use('/api/upi', giftCards);
   app.use('/api/upi', more);
   app.use('/api/upi', realtime);
   app.use((err, req, res, next) => {

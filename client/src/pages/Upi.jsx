@@ -50,6 +50,16 @@ export default function Upi() {
   const [forgot, setForgot] = useState(false);
   const [offerPin, setOfferPin] = useState(false);
 
+  // Capture ?ref= invite code before OTP login so it can be applied inside Rewards
+  useEffect(() => {
+    try {
+      const ref = new URLSearchParams(window.location.search).get('ref');
+      if (ref && /^PS[A-Z0-9]{6}$/i.test(ref.trim())) {
+        localStorage.setItem('ps-ref-code', ref.trim().toUpperCase());
+      }
+    } catch { /* storage blocked */ }
+  }, []);
+
   const keepLock = useCallback((value) => { write('local', 'upi-lock', value); setLockToken(value); }, []);
   const lock = useCallback(() => { write('session', 'upi', null); setToken(null); }, []);
   const signOut = useCallback(() => {
@@ -453,7 +463,7 @@ function App({ token, logout, signOut, lockApp, pinOn, onPinSet, onPinRemoved, n
     return <Suspense fallback={<ScreenFallback />}><Bills token={token} mobile={me.mobile} logout={logout} onBill={openBill} close={() => setBillsOpen(false)} /></Suspense>;
   }
   if (sending && !paying && !scanning) {
-    return <Suspense fallback={<ScreenFallback />}><SendMoney people={people} close={() => setSending(false)} onPay={payPerson}
+    return <Suspense fallback={<ScreenFallback />}><SendMoney token={token} logout={logout} people={people} close={() => setSending(false)} onPay={payPerson}
       onScan={() => setScanning(true)} onTransfer={setTransfer} /></Suspense>;
   }
   if (scanning) {

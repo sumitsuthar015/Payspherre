@@ -4,7 +4,8 @@ import mongoose from 'mongoose';
 import { UpiProfile, Payment, PaymentEvent, Notification, ScheduledPayment, BlockedPayee, Dispute, Refund } from '../models/index.js';
 import { allow, str, HttpError } from '../middleware/auth.js';
 import { attempt, checkSecretAttempt, failSecretAttempt, clearSecretAttempt } from '../middleware/rateLimit.js';
-import { isValidPaise, isPin, isBillRef, BILLERS, demoBill } from '../utils/lib.js';
+import { isValidPaise, isPin, isBillRef, BILLERS, demoBill, computeBillReminders } from '../utils/lib.js';
+import { awardReferralIfEligible, REFERRAL_MIN_PAYMENT_PAISE } from '../services/referrals.js';
 import { istMidnight } from '../utils/schedule.js';
 import {
   PAYMENT_STATES,
@@ -198,6 +199,7 @@ export async function settle(res, record, moveMoney) {
     rrn: record.rrn || generateRrn(),
     idempotencyKey: record.idempotencyKey || record.requestId,
   };
+  let settledPayment = null;
   try {
     await mongoose.connection.transaction(async (session) => {
       if (!fullRecord.self) await assertDailyLimit(fullRecord.payer, fullRecord.amountPaise, session);
@@ -211,6 +213,7 @@ export async function settle(res, record, moveMoney) {
         ...(result?.utr && { utr: result.utr }),
         ...(result?.journal && { debitJournalId: result.journal.journalId, creditJournalId: result.journal.journalId }),
       }], { session });
+      settledPayment = payment;
       await recordPaymentEvent({
         payment: payment._id, txnId, fromState: null, toState: PAYMENT_STATES.INITIATED, actorType: 'customer', actorId: fullRecord.payer, session,
       });
@@ -239,7 +242,13 @@ export async function settle(res, record, moveMoney) {
     if (!e.status) throw e;
     return send(res, await recordFailedBeforeDebit(fullRecord, e.message));
   }
-  send(res, await Payment.findOne(key));
+  const latest = settledPayment || await Payment.findOne(key);
+  if (latest && !fullRecord.self && fullRecord.amountPaise >= REFERRAL_MIN_PAYMENT_PAISE) {
+    setImmediate(() => {
+      awardReferralIfEligible(fullRecord.payer, latest._id, fullRecord.amountPaise).catch(() => {});
+    });
+  }
+  send(res, latest);
 }
 
 // UPI P2P payment routed through Payer PSP -> Demo NPCI Switch -> Remitter Bank / Beneficiary Bank.
@@ -367,20 +376,37 @@ function billInput(body) {
   return { type, provider, reference };
 }
 
-const paidThisMonth = (payer, provider, reference) => {
-  const start = new Date(Date.UTC(
-    new Date(Date.now() + 330 * 60_000).getUTCFullYear(),
-    new Date(Date.now() + 330 * 60_000).getUTCMonth(),
-    1,
-  ) - 330 * 60_000);
-  return Payment.exists({
-    payer,
-    payeeName: provider,
-    note: reference,
-    status: 'success',
-    createdAt: { $gte: start },
-  });
+const istMonthStart = (now = new Date()) => {
+  const ist = new Date(now.getTime() + 330 * 60_000);
+  return new Date(Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth(), 1) - 330 * 60_000);
 };
+
+const paidThisMonth = (payer, provider, reference) => Payment.exists({
+  payer,
+  payeeName: provider,
+  note: reference,
+  status: 'success',
+  createdAt: { $gte: istMonthStart() },
+});
+
+pay.get('/bills/reminders', allow('upi'), async (req, res) => {
+  const start = istMonthStart();
+  const pastBills = await Payment.find({
+    payer: req.user.id,
+    payee: { $exists: false },
+    status: 'success',
+  })
+    .sort({ createdAt: -1 })
+    .limit(50)
+    .select('payeeName note amountPaise createdAt')
+    .lean();
+  const paidThisMonthKeys = new Set(
+    pastBills
+      .filter((b) => b.createdAt >= start && b.payeeName && b.note)
+      .map((b) => `${b.payeeName}|${b.note}`),
+  );
+  res.json(computeBillReminders(pastBills, paidThisMonthKeys));
+});
 
 pay.post('/bill-fetch', allow('upi'), async (req, res) => {
   const { type, provider, reference } = billInput(req.body);

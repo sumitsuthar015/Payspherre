@@ -295,7 +295,7 @@ export default function Pay({ token, accounts, logout, close, scanned }) {
               </p>
             )}
             <label className="amount-line">₹
-              <input type="number" min="1" max="100000" step="0.01" placeholder="0" value={amount}
+              <input type="number" inputMode="decimal" enterKeyHint="done" min="1" max="100000" step="0.01" placeholder="0" value={amount}
                 style={{ width: `${Math.max(1, amount.length) + 0.5}ch` }} onChange={(e) => setAmount(e.target.value)} required autoFocus readOnly={amountLocked} />
             </label>
             {!amountLocked && (

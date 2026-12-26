@@ -216,7 +216,7 @@ const upiProfile = new Schema({
   phoneMapperEnabled: { type: Boolean, default: true },
   links: [{ account: ref('Account'), pinHash: { type: String, required: true } }],
 }, opts);
-upiProfile.index({ aliases: 1 }, { unique: true, sparse: true });
+upiProfile.index({ aliases: 1 }, { unique: true, partialFilterExpression: { aliases: { $type: 'string' } } });
 export const UpiProfile = model('UpiProfile', upiProfile);
 
 const mandate = new Schema({

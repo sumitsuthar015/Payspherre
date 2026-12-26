@@ -67,7 +67,7 @@ function Auth({ onToken }) {
               </div>
             )}
             <label className="field">Mobile number
-              <input name="mobile" inputMode="numeric" placeholder="10-digit demo mobile" pattern="\d{10}" required />
+              <input name="mobile" type="tel" inputMode="numeric" autoComplete="tel-national" maxLength={10} placeholder="10-digit demo mobile" pattern="[0-9]{10}" required />
             </label>
             <label className="field">Password
               <input name="password" type="password" autoComplete={isNew ? 'new-password' : 'current-password'} placeholder="Minimum 8 characters" minLength={8} required />
@@ -471,7 +471,7 @@ function Accounts({ token, onToken, logout }) {
                   <h2>Verify new email</h2>
                   <p className="muted">Enter the 6-digit code sent to <b>{pendingEmail.email}</b>.</p>
                   <label className="field">Verification code
-                    <input name="otp" inputMode="numeric" pattern="\d{6}" placeholder="6-digit OTP" required autoFocus />
+                    <input name="otp" type="tel" inputMode="numeric" autoComplete="one-time-code" maxLength={6} pattern="[0-9]{6}" placeholder="6-digit OTP" required autoFocus />
                   </label>
                   <div className="actions">
                     <button>Verify &amp; update email</button>

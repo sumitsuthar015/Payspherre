@@ -450,7 +450,7 @@ export function AdjustmentsTab({ token, role, staffId, accounts, logout, onRefre
               <option value="debit">Debit (-)</option>
             </select>
           </label>
-          <label>Amount (₹)<input name="amount" type="number" min="1" max="1000000" step="0.01" placeholder="0.00" required /></label>
+          <label>Amount (₹)<input name="amount" type="number" inputMode="decimal" enterKeyHint="done" min="1" max="1000000" step="0.01" placeholder="0.00" required /></label>
           <label>Reason (min 5 chars)<input name="reason" minLength={5} maxLength={300} placeholder="Why is this adjustment needed?" required /></label>
         </div>
         <button>Submit adjustment request</button>

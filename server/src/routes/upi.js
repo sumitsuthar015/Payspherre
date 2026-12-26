@@ -309,7 +309,7 @@ upi.post('/aliases', allow('upi'), async (req, res) => {
   if (profile.upiId === upiId || currentAliases.includes(upiId)) {
     throw new HttpError(409, 'You already own this UPI ID');
   }
-  const taken = await UpiProfile.exists({ $or: [{ upiId }, { aliases: upiId }] });
+  const taken = await UpiProfile.exists({ $or: [{ upiId }, { aliases: { $eq: upiId, $type: 'string' } }] });
   if (taken) throw new HttpError(409, 'This UPI ID is already taken');
   try {
     const updated = await UpiProfile.findOneAndUpdate(

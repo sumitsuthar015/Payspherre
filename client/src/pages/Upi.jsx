@@ -155,7 +155,7 @@ function Login({ onLogin, forgot, onBack }) {
           <form className="card" onSubmit={verify} key="otp">
             <h2>Verify OTP</h2>
             <p className="muted">If {email} has a PaySphere profile, a 6-digit code was sent to it. It is valid for 5 minutes.</p>
-            <input name="otp" inputMode="numeric" pattern="\d{6}" placeholder="6-digit OTP" required />
+            <input name="otp" type="tel" inputMode="numeric" autoComplete="one-time-code" maxLength={6} pattern="[0-9]{6}" placeholder="6-digit OTP" required />
             <button>Verify</button>
             <button type="button" className="ghost" onClick={() => setAuthMode(null)}>Change email</button>
           </form>
@@ -667,7 +667,7 @@ function Link({ token, accounts, logout, signOut, cancel, done }) {
         <select name="accountId" required defaultValue={card?.accountId || accounts[0]?.id}>
           {accounts.map((a) => <option key={a.id} value={a.id}>{a.bankName} •••• {a.last4}</option>)}
         </select>
-        <input name="last6" inputMode="numeric" pattern="\d{6}" defaultValue={card?.last6 || ''} placeholder="Last 6 digits of debit card" required />
+        <input name="last6" type="tel" inputMode="numeric" maxLength={6} pattern="[0-9]{6}" defaultValue={card?.last6 || ''} placeholder="Last 6 digits of debit card" required />
         <input name="expiry" pattern="\d{2}/\d{2}" defaultValue={card?.expiry || ''} placeholder="Expiry MM/YY" required />
         {error && <p className="error">{error}</p>}
         <button disabled={accounts.length === 0}>Continue to set UPI PIN</button>

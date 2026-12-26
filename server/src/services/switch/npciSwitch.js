@@ -140,7 +140,7 @@ export async function resolveVpa(to, excludeCustomerId = null) {
         }
       }
     } else {
-      const p = await UpiProfile.findOne({ $or: [{ upiId: key }, { aliases: key }] })
+      const p = await UpiProfile.findOne({ $or: [{ upiId: key }, { aliases: { $eq: key, $type: 'string' } }] })
         .select('customer upiId aliases phoneMapperEnabled links.account')
         .lean();
       if (p) {

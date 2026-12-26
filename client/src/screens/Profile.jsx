@@ -175,7 +175,7 @@ function UnfreezeSheet({ account, token, logout, onSubmitted, close }) {
         <form className="stack" onSubmit={submit}>
           <p className="notice">OTP sent to {emailHint}. Enter it below with your reason.</p>
           <label className="field">6-digit email OTP
-            <input name="otp" inputMode="numeric" pattern="\d{6}" maxLength={6} value={otp} onChange={(e) => setOtp(e.target.value.replace(/\D/g, '').slice(0, 6))} placeholder="123456" required />
+            <input name="otp" type="tel" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} value={otp} onChange={(e) => setOtp(e.target.value.replace(/\D/g, '').slice(0, 6))} placeholder="123456" required />
           </label>
           <label className="field">Reason for unfreeze
             <textarea name="reason" rows={3} minLength={5} maxLength={300} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. Phone recovered, account safe to restore" required />

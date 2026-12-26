@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { normalizeCustomUpiId, computeBillReminders, UPI_HANDLES, demoBill } from '../src/utils/lib.js';
 import { generateReferralCode, computePaymentStreak } from '../src/services/referrals.js';
+import { UpiProfile } from '../src/models/index.js';
 
 test('normalizeCustomUpiId validates aliases, handles, and reserved names', () => {
   for (const h of UPI_HANDLES) {
@@ -109,4 +110,13 @@ test('computePaymentStreak tracks IST days, broken streaks, and badges', () => {
   assert.equal(broken.longestDays, 7);
   assert.equal(broken.badges.find((b) => b.id === 'streak_7').earned, true);
   assert.equal(broken.badges.find((b) => b.id === 'streak_30').earned, false);
+});
+
+test('UpiProfile aliases unique index excludes empty arrays via partialFilterExpression', () => {
+  const aliasesIdx = UpiProfile.schema.indexes().find(([fields]) => fields.aliases === 1);
+  assert.ok(aliasesIdx, 'Expected aliases index to exist');
+  const [, opts] = aliasesIdx;
+  assert.equal(opts.unique, true);
+  assert.equal(opts.sparse, undefined);
+  assert.deepEqual(opts.partialFilterExpression, { aliases: { $type: 'string' } });
 });

@@ -98,7 +98,7 @@ export default function PinManager({ token, accounts, logout, close }) {
         <label>Linked account<select name="accountId" required value={accountId} onChange={(e) => setAccountId(e.target.value)}>{accounts.map((a) => <option key={a.id} value={a.id}>{a.bankName} ···· {a.last4}</option>)}</select></label>
         {mode === 'reset' && <>
           <p className="muted">Verify this linked account with its demo debit card.</p>
-          <label>Card last 6 digits<input name="last6" inputMode="numeric" pattern="\d{6}" placeholder="Last 6 digits" required /></label>
+          <label>Card last 6 digits<input name="last6" type="tel" inputMode="numeric" maxLength={6} pattern="[0-9]{6}" placeholder="Last 6 digits" required /></label>
           <label>Card expiry<input name="expiry" pattern="\d{2}/\d{2}" placeholder="MM/YY" required /></label>
         </>}
         {error && <p className="error">{error}</p>}

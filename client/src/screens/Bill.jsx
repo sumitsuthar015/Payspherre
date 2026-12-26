@@ -114,8 +114,16 @@ export default function Bill({ token, type, preset, accounts, logout, close }) {
         ) : !biller ? <p>Loading…</p> : !details ? (
           <form className="card" onSubmit={next}>
             <label>Provider<select name="provider">{biller.providers.map((p) => <option key={p}>{p}</option>)}</select></label>
-            <input name="reference" placeholder={biller.label} aria-label={biller.label} pattern={biller.pattern}
-              onChange={(e) => { e.target.value = e.target.value.toUpperCase(); }} required />
+            <input
+              name="reference"
+              type={/^\\d\{\d+(,\d+)?\}$/.test(biller.pattern) ? 'tel' : 'text'}
+              inputMode={/^\\d\{\d+(,\d+)?\}$/.test(biller.pattern) ? 'numeric' : 'text'}
+              placeholder={biller.label}
+              aria-label={biller.label}
+              pattern={biller.pattern}
+              onChange={(e) => { e.target.value = e.target.value.toUpperCase(); }}
+              required
+            />
             <button>{biller.mode === 'bill' ? 'Fetch bill' : 'Continue'}</button>
             <p className="muted">Demo providers. No real bill or recharge happens.</p>
           </form>
@@ -142,7 +150,7 @@ export default function Bill({ token, type, preset, accounts, logout, close }) {
             )}
             {biller.mode === 'amount' && (
               <form className="card" onSubmit={(e) => choose(Math.round(Number(formData(e).amount) * 100))}>
-                <input name="amount" type="number" min="100" max="10000" step="1" placeholder="Amount (₹100 to ₹10,000)" required />
+                <input name="amount" type="number" inputMode="numeric" enterKeyHint="done" min="100" max="10000" step="1" placeholder="Amount (₹100 to ₹10,000)" required />
                 <button>Continue</button>
               </form>
             )}

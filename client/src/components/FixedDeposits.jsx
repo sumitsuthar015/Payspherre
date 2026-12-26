@@ -103,7 +103,7 @@ export default function FixedDeposits({ token, accounts, initialItems, logout, o
           <p className="muted">6% simple interest per year. The principal is locked until maturity.</p>
           <div className="fd-fields">
             <label className="field">Amount (₹)
-              <input name="amount" type="number" min="100" max="1000000" step="0.01" placeholder="Minimum ₹100" value={amount} onChange={(e) => setAmount(e.target.value)} required />
+              <input name="amount" type="number" inputMode="decimal" enterKeyHint="done" min="100" max="1000000" step="0.01" placeholder="Minimum ₹100" value={amount} onChange={(e) => setAmount(e.target.value)} required />
             </label>
             <label className="field">Term
               <select name="tenureMonths" value={tenureMonths} onChange={(e) => setTenureMonths(Number(e.target.value))}>

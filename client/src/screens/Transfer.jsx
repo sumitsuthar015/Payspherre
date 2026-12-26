@@ -110,11 +110,11 @@ export default function Transfer({ token, type, accounts, logout, close }) {
               </label>
             ) : (
               <>
-                <input name="accountNumber" inputMode="numeric" pattern="\d{12}" placeholder="12-digit account number" required />
+                <input name="accountNumber" type="tel" inputMode="numeric" maxLength={12} pattern="[0-9]{12}" placeholder="12-digit account number" required />
                 <input name="ifsc" pattern="[A-Za-z]{4}\d{7}" placeholder="IFSC, like SAHY0000001" required />
               </>
             )}
-            <input name="amount" type="number" min="1" max="100000" step="0.01" placeholder="Amount in rupees" required />
+            <input name="amount" type="number" inputMode="decimal" enterKeyHint="done" min="1" max="100000" step="0.01" placeholder="Amount in rupees" required />
             <button>Continue</button>
           </form>
         ) : (

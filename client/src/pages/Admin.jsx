@@ -184,7 +184,7 @@ function Dashboard({ id: staffId, token, role, logout }) {
               <select name="accountNumber" required>
                 {accounts.map((a) => <option key={a._id} value={a.accountNumber}>{a.customer?.name} · {a.accountNumber}</option>)}
               </select>
-              <input name="amount" type="number" min="1" max="1000000" step="0.01" placeholder="Amount in rupees" required />
+              <input name="amount" type="number" inputMode="decimal" enterKeyHint="done" min="1" max="1000000" step="0.01" placeholder="Amount in rupees" required />
               <button>Send to manager</button>
             </form>
           )}

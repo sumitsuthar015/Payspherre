@@ -5,6 +5,7 @@ import Home, { initialsOf } from '../screens/Home.jsx';
 import Icon from '../components/Icon.jsx';
 import Sheet from '../components/Sheet.jsx';
 import PinPad from '../components/PinPad.jsx';
+import NumericKeypad, { OtpSlots } from '../components/NumericKeypad.jsx';
 import BalanceScreen from '../components/BalanceScreen.jsx';
 import { useSettings } from '../lib/settings.jsx';
 import { Sidebar, Logo } from '../components/Shell.jsx';
@@ -122,47 +123,80 @@ function Brand({ initials, notifications = [], onNotifications, onProfile }) {
 
 function Login({ onLogin, forgot, onBack }) {
   const [email, setEmail] = useState('');
+  const [otp, setOtp] = useState('');
   const [authMode, setAuthMode] = useState(null);
+  const [busy, setBusy] = useState(false);
   const [error, run] = useRun();
   const send = (e) => {
     const body = formData(e);
     run(async () => {
       const address = body.email.trim().toLowerCase();
       setEmail(address);
+      setOtp('');
       await api('/upi/otp', { body: { email: address } });
       setAuthMode('email');
     });
   };
-  const verify = (e) => {
-    const code = formData(e).otp;
+  const submitOtp = (code) => {
+    if (code.length !== 6) return;
     run(async () => {
-      const body = { email, otp: code, ...(forgot && { resetPin: true }) };
-      onLogin(await api('/upi/verify', { body }));
+      setBusy(true);
+      try {
+        const body = { email, otp: code, ...(forgot && { resetPin: true }) };
+        onLogin(await api('/upi/verify', { body }));
+      } catch (err) {
+        setOtp('');
+        throw err;
+      } finally {
+        setBusy(false);
+      }
     });
   };
   return (
     <>
       <Brand />
-      <div className="body">
+      <div className={authMode === 'email' ? 'body otp-screen-body' : 'body'}>
         {authMode === null ? (
-          <form className="card" onSubmit={send} key="email">
-            <h2>{forgot ? 'Forgot your app PIN?' : 'Enter your email'}</h2>
-            <p className="muted">{forgot ? 'Verify your email with a one-time code. Your old app PIN will be removed and you can set a new one.' : 'Use the email registered with your demo bank profile. We will email a one-time code.'}</p>
-            <input name="email" type="email" autoComplete="email" placeholder="you@example.com" required />
-            <button>Get OTP</button>
-          </form>
+          <>
+            <form className="card" onSubmit={send} key="email">
+              <h2>{forgot ? 'Forgot your app PIN?' : 'Enter your email'}</h2>
+              <p className="muted">{forgot ? 'Verify your email with a one-time code. Your old app PIN will be removed and you can set a new one.' : 'Use the email registered with your demo bank profile. We will email a one-time code.'}</p>
+              <input name="email" type="email" autoComplete="email" placeholder="you@example.com" required />
+              <button>Get OTP</button>
+            </form>
+            {error && <p className="error">{error}</p>}
+            {onBack && <button type="button" className="ghost" onClick={onBack}>Back to PIN screen</button>}
+            <a className="app-link plain" href="/">No account? Open one at the demo bank</a>
+          </>
         ) : (
-          <form className="card" onSubmit={verify} key="otp">
-            <h2>Verify OTP</h2>
-            <p className="muted">If {email} has a PaySphere profile, a 6-digit code was sent to it. It is valid for 5 minutes.</p>
-            <input name="otp" type="tel" inputMode="numeric" autoComplete="one-time-code" maxLength={6} pattern="[0-9]{6}" placeholder="6-digit OTP" required />
-            <button>Verify</button>
-            <button type="button" className="ghost" onClick={() => setAuthMode(null)}>Change email</button>
-          </form>
+          <>
+            <div className="otp-screen-top" key="otp">
+              <div className="card center stack">
+                <h2>Verify OTP</h2>
+                <p className="muted">If {email} has a PaySphere profile, a 6-digit code was sent to it. Valid for 5 minutes.</p>
+                <OtpSlots length={6} value={otp} busy={busy} label="6-digit OTP" />
+                <div className="pinpad-links">
+                  <button type="button" className="ghost" disabled={busy} onClick={() => { setAuthMode(null); setOtp(''); }}>Change email</button>
+                </div>
+              </div>
+              {error && <p className="error center">{error}</p>}
+              {onBack && <button type="button" className="ghost" onClick={onBack}>Back to PIN screen</button>}
+              <a className="app-link plain" href="/">No account? Open one at the demo bank</a>
+            </div>
+            <NumericKeypad
+              docked
+              value={otp}
+              onChange={setOtp}
+              onSubmit={submitOtp}
+              canSubmit={otp.length === 6}
+              maxLength={6}
+              busy={busy}
+              showLock
+              footer="Enter your 6-digit email verification code"
+              ariaLabel="OTP keypad"
+            />
+          </>
         )}
-        {error && <p className="error">{error}</p>}
-        {onBack && <button type="button" className="ghost" onClick={onBack}>Back to PIN screen</button>}
-        <a className="app-link plain" href="/">No account? Open one at the demo bank</a>
       </div>
     </>
   );

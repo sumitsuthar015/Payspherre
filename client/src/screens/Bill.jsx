@@ -4,6 +4,7 @@ import { api, rupees, useRun, formData, newRequestId } from '../lib/ui.jsx';
 import { cachedFetch } from '../lib/cache.js';
 import Icon from '../components/Icon.jsx';
 import PinPad from '../components/PinPad.jsx';
+import NumericKeypad from '../components/NumericKeypad.jsx';
 import PaymentSuccess from '../components/PaymentSuccess.jsx';
 import Receipt from '../components/Receipt.jsx';
 
@@ -18,6 +19,7 @@ export default function Bill({ token, type, preset, accounts, logout, close }) {
   const [showReceipt, setShowReceipt] = useState(false);
   const [busy, setBusy] = useState(false);
   const [account, setAccount] = useState(accounts[0].id);
+  const [billAmount, setBillAmount] = useState('');
   const [error, run] = useRun(logout);
   useEffect(() => {
     run(async () => {
@@ -149,10 +151,27 @@ export default function Bill({ token, type, preset, accounts, logout, close }) {
               </div>
             )}
             {biller.mode === 'amount' && (
-              <form className="card" onSubmit={(e) => choose(Math.round(Number(formData(e).amount) * 100))}>
-                <input name="amount" type="number" inputMode="numeric" enterKeyHint="done" min="100" max="10000" step="1" placeholder="Amount (₹100 to ₹10,000)" required />
-                <button>Continue</button>
-              </form>
+              <div className="card stack">
+                <div className="nk-amount-display">
+                  <span>₹</span>
+                  <input readOnly inputMode="none" placeholder="100 – 10,000" value={billAmount} aria-label="Bill amount in rupees" />
+                </div>
+                <NumericKeypad
+                  compact
+                  bare
+                  value={billAmount}
+                  onChange={setBillAmount}
+                  maxLength={5}
+                  maxValue={10000}
+                  canSubmit={Number(billAmount) >= 100 && Number(billAmount) <= 10000}
+                  onSubmit={(val) => choose(Math.round(Number(val) * 100))}
+                  footer="Enter ₹100 to ₹10,000"
+                  ariaLabel="Bill amount keypad"
+                />
+                <button type="button" disabled={!(Number(billAmount) >= 100 && Number(billAmount) <= 10000)} onClick={() => choose(Math.round(Number(billAmount) * 100))}>
+                  Continue
+                </button>
+              </div>
             )}
           </>
         ) : (

@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { api, rupees, useRun, formData, newRequestId } from '../lib/ui.jsx';
 import Icon from '../components/Icon.jsx';
 import PinPad from '../components/PinPad.jsx';
+import NumericKeypad from '../components/NumericKeypad.jsx';
 import PaymentSuccess from '../components/PaymentSuccess.jsx';
 import Receipt from '../components/Receipt.jsx';
 
@@ -14,6 +15,7 @@ export default function Transfer({ token, type, accounts, logout, close }) {
   const [showReceipt, setShowReceipt] = useState(false);
   const [busy, setBusy] = useState(false);
   const [from, setFrom] = useState(accounts[0].id);
+  const [amount, setAmount] = useState('');
   const [error, run] = useRun(logout);
   const self = type === 'self';
   const others = accounts.filter((a) => a.id !== from);
@@ -114,8 +116,21 @@ export default function Transfer({ token, type, accounts, logout, close }) {
                 <input name="ifsc" pattern="[A-Za-z]{4}\d{7}" placeholder="IFSC, like SAHY0000001" required />
               </>
             )}
-            <input name="amount" type="number" inputMode="decimal" enterKeyHint="done" min="1" max="100000" step="0.01" placeholder="Amount in rupees" required />
-            <button>Continue</button>
+            <div className="nk-amount-display">
+              <span>₹</span>
+              <input name="amount" type="text" readOnly inputMode="none" placeholder="0" value={amount} onChange={() => {}} required />
+            </div>
+            <NumericKeypad
+              compact
+              bare
+              decimal
+              value={amount}
+              onChange={setAmount}
+              maxValue={100000}
+              maxDecimals={2}
+              ariaLabel="Transfer amount keypad"
+            />
+            <button disabled={!(Number(amount) >= 1)}>Continue</button>
           </form>
         ) : (
           <div className="pinpad-screen">

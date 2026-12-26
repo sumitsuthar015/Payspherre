@@ -2822,9 +2822,9 @@ input.setting-switch:focus-visible {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 14px;
+  gap: 8px;
   text-align: center;
-  padding-top: 12px;
+  padding-top: 4px;
 }
 
 .payee-icon {
@@ -2896,6 +2896,26 @@ input.setting-switch:focus-visible {
 .pay-bottom small {
   color: var(--muted);
   font-size: .75rem;
+}
+
+.pay-meta-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+}
+
+.pay-meta-row .account-pick {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.pay-meta-row .pay-sched-btn {
+  flex: none;
+  padding: 10px 12px;
+  font-size: .8rem;
+  white-space: nowrap;
 }
 
 .account-pick {

@@ -4,6 +4,7 @@ import { clearUpiSession } from '../lib/session.js';
 import { Logo } from '../components/Shell.jsx';
 import Icon from '../components/Icon.jsx';
 import StatementView from '../components/StatementView.jsx';
+import NumericKeypad, { OtpSlots } from '../components/NumericKeypad.jsx';
 import FixedDeposits from '../components/FixedDeposits.jsx';
 
 export default function Bank() {
@@ -168,10 +169,9 @@ function Accounts({ token, onToken, logout }) {
       setPendingEmail({ email: normalized, password });
     });
   };
-  const saveEmail = (e) => {
-    const { otp } = formData(e);
+  const saveEmail = (code) => {
     runSec(async () => {
-      const result = await api('/bank/email', { token, body: { ...pendingEmail, otp } });
+      const result = await api('/bank/email', { token, body: { email: pendingEmail.email, password: pendingEmail.password, otp: code } });
       setMe((current) => ({ ...current, email: result.email }));
       setPendingEmail(null);
       setEmailSaved(true);
@@ -467,17 +467,26 @@ function Accounts({ token, onToken, logout }) {
                   <button>{me.email ? 'Send code to update email' : 'Send verification code'}</button>
                 </form>
               ) : (
-                <form className="card" onSubmit={saveEmail}>
-                  <h2>Verify new email</h2>
-                  <p className="muted">Enter the 6-digit code sent to <b>{pendingEmail.email}</b>.</p>
-                  <label className="field">Verification code
-                    <input name="otp" type="tel" inputMode="numeric" autoComplete="one-time-code" maxLength={6} pattern="[0-9]{6}" placeholder="6-digit OTP" required autoFocus />
-                  </label>
-                  <div className="actions">
-                    <button>Verify &amp; update email</button>
-                    <button type="button" className="ghost" onClick={() => setPendingEmail(null)}>Cancel</button>
+                <div className="stack">
+                  <div className="card center stack">
+                    <h2>Verify new email</h2>
+                    <p className="muted">Enter the 6-digit code sent to <b>{pendingEmail.email}</b>.</p>
+                    <OtpSlots length={6} value={pendingEmail.otp || ''} label="6-digit email OTP" />
+                    <div className="actions">
+                      <button type="button" className="ghost" onClick={() => setPendingEmail(null)}>Cancel</button>
+                    </div>
                   </div>
-                </form>
+                  <NumericKeypad
+                    value={pendingEmail.otp || ''}
+                    onChange={(code) => setPendingEmail((prev) => (prev ? { ...prev, otp: code } : prev))}
+                    onSubmit={saveEmail}
+                    canSubmit={(pendingEmail.otp || '').length === 6}
+                    maxLength={6}
+                    showLock
+                    footer="Enter your 6-digit email verification code"
+                    ariaLabel="Email OTP keypad"
+                  />
+                </div>
               )}
               {secError && <p className="error">{secError}</p>}
               {emailSaved && <p className="notice">Email updated and other sessions were signed out.</p>}

@@ -5,6 +5,7 @@ import { useKeyboardInset } from '../lib/useKeyboardInset.js';
 import { paiseToInput } from '../lib/qr.js';
 import Icon from '../components/Icon.jsx';
 import PinPad from '../components/PinPad.jsx';
+import NumericKeypad from '../components/NumericKeypad.jsx';
 import Receipt from '../components/Receipt.jsx';
 import PaymentSuccess from '../components/PaymentSuccess.jsx';
 import { initialsOf } from './Home.jsx';
@@ -295,27 +296,42 @@ export default function Pay({ token, accounts, logout, close, scanned }) {
               </p>
             )}
             <label className="amount-line">₹
-              <input type="number" inputMode="decimal" enterKeyHint="done" min="1" max="100000" step="0.01" placeholder="0" value={amount}
-                style={{ width: `${Math.max(1, amount.length) + 0.5}ch` }} onChange={(e) => setAmount(e.target.value)} required autoFocus readOnly={amountLocked} />
+              <input type="text" readOnly inputMode="none" placeholder="0" value={amount}
+                style={{ width: `${Math.max(1, amount.length) + 0.5}ch` }} required />
             </label>
             {!amountLocked && (
               <div className="row mid">
-                {[100, 200, 500].map((n) => <button type="button" key={n} className="chip" onClick={() => setAmount(String(Number(amount) + n))}>+₹{n}</button>)}
+                {[100, 200, 500].map((n) => <button type="button" key={n} className="chip" onClick={() => setAmount(String(Math.min(100000, Number(amount || 0) + n)))}>+₹{n}</button>)}
               </div>
             )}
             <input className="note" name="note" maxLength={60} placeholder="Add a note (optional)" />
             <div className="pay-bottom">
-              <button type="button" className="ghost" disabled={!payee} onClick={() => setScheduleMode(true)}>Schedule payment</button>
-              <label className="account-pick">
-                <i className="bubble"><Icon name="bank" /></i>
-                <select name="accountId" defaultValue={accounts[0].id}>
-                  {accounts.map((a) => <option key={a.id} value={a.id}>{a.bankName} •••• {a.last4}</option>)}
-                </select>
-              </label>
-              <button className="pay-button" disabled={!payee || payee.blockedByMe}>
+              <div className="pay-meta-row">
+                <label className="account-pick">
+                  <i className="bubble"><Icon name="bank" /></i>
+                  <select name="accountId" defaultValue={accounts[0].id}>
+                    {accounts.map((a) => <option key={a.id} value={a.id}>{(a.bankName || a.bankCode).replace(/\s*Demo\s*Bank$/i, '')} •••• {a.last4}</option>)}
+                  </select>
+                </label>
+                <button type="button" className="ghost pay-sched-btn" disabled={!payee} onClick={() => setScheduleMode(true)}>Schedule</button>
+              </div>
+              <button className="pay-button" disabled={!payee || payee.blockedByMe || !(Number(amount) >= 1)}>
                 {!payee ? 'Verifying…' : `Pay${Number(amount) > 0 ? ` ₹${Number(amount).toLocaleString('en-IN')}` : ''}`}
               </button>
-              <small>Demo payment • protected by your UPI PIN</small>
+              {!amountLocked && (
+                <NumericKeypad
+                  compact
+                  bare
+                  decimal
+                  value={amount}
+                  onChange={setAmount}
+                  maxValue={100000}
+                  maxDecimals={2}
+                  showLock
+                  footer="Protected by your 6-digit UPI PIN"
+                  ariaLabel="Payment amount keypad"
+                />
+              )}
             </div>
           </form>
         ) : (

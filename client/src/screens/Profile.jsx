@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import Icon from '../components/Icon.jsx';
 import Sheet from '../components/Sheet.jsx';
 import PinPad from '../components/PinPad.jsx';
+import NumericKeypad, { OtpSlots } from '../components/NumericKeypad.jsx';
 import MyQr from './MyQr.jsx';
 import { initialsOf } from './Home.jsx';
 import { api, rupees, useRun } from '../lib/ui.jsx';
@@ -173,15 +174,23 @@ function UnfreezeSheet({ account, token, logout, onSubmitted, close }) {
       )}
       {step === 'verify' && (
         <form className="stack" onSubmit={submit}>
-          <p className="notice">OTP sent to {emailHint}. Enter it below with your reason.</p>
-          <label className="field">6-digit email OTP
-            <input name="otp" type="tel" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} value={otp} onChange={(e) => setOtp(e.target.value.replace(/\D/g, '').slice(0, 6))} placeholder="123456" required />
-          </label>
+          <p className="notice">OTP sent to {emailHint}. Tap the digits below and enter your reason.</p>
+          <OtpSlots length={6} value={otp} busy={busy} label="6-digit email OTP" />
+          <NumericKeypad
+            compact
+            bare
+            value={otp}
+            onChange={setOtp}
+            canSubmit={otp.length === 6}
+            maxLength={6}
+            busy={busy}
+            ariaLabel="Unfreeze OTP keypad"
+          />
           <label className="field">Reason for unfreeze
-            <textarea name="reason" rows={3} minLength={5} maxLength={300} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. Phone recovered, account safe to restore" required />
+            <textarea name="reason" rows={2} minLength={5} maxLength={300} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. Phone recovered, account safe to restore" required />
           </label>
           {error && <p className="error">{error}</p>}
-          <button disabled={busy}>{busy ? 'Submitting…' : 'Submit unfreeze request'}</button>
+          <button disabled={busy || otp.length !== 6}>{busy ? 'Submitting…' : 'Submit unfreeze request'}</button>
           <button type="button" className="ghost" disabled={busy} onClick={sendOtp}>Resend OTP</button>
         </form>
       )}

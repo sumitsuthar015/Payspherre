@@ -1,5 +1,3 @@
-// Standalone test-only external bank server implementing httpBank.js's signed rail contract.
-// Usage: BANK_WEBHOOK_SECRET=... BANK_API_KEY=... MOCK_BANK_PORT=4100 node src/scripts/mockBankServer.js
 import http from 'node:http';
 import { pathToFileURL } from 'node:url';
 import express from 'express';

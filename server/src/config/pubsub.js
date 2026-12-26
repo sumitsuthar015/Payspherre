@@ -1,5 +1,3 @@
-// Optional Redis pub/sub bus for horizontal scaling across multiple API instances.
-// Gracefully falls back to single-instance delivery when Redis pub/sub is not started (e.g. unit tests).
 import { redis } from './redis.js';
 
 export const CHANNELS = Object.freeze({

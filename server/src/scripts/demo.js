@@ -1,5 +1,4 @@
-// Adds made-up customers with accounts and history, so the screens have something to show.
-// Running it again skips customers that already exist.
+
 import mongoose from 'mongoose';
 import bcrypt from 'bcryptjs';
 import { Customer, Account, Ledger, UpiProfile, Payment } from '../models/index.js';

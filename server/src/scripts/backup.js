@@ -1,6 +1,3 @@
-// Automated MongoDB backup helper (gzipped mongodump archive).
-// Usage: MONGO_URI=... node src/scripts/backup.js  (or npm run backup)
-// For cloud deployments, also enable MongoDB Atlas Continuous / Point-in-Time Backups.
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';

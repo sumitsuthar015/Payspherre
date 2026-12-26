@@ -394,8 +394,9 @@ function App({ token, logout, signOut, lockApp, pinOn, onPinSet, onPinRemoved, n
 
   const [section, setSection] = useState(null); // which part of Profile the sidebar asked for
   const resetViews = () => {
-    setMoney(null); setTransfer(null); setChatWith(null); setBill(null);
-    setBillsOpen(false); setSending(false); setScanning(false); setPaying(false); setPerson(null); setLinking(false); setMerchantOpen(false);
+    setMoney(null); setRequestTarget(null); setTransfer(null); setChatWith(null); setBill(null);
+    setBillsOpen(false); setSending(false); setScanning(false); setScanned(null); setPaying(false);
+    setQrOpen(false); setLinking(false); setMerchantOpen(false);
   };
   const openProfile = () => { setSection('settings'); setTab('profile'); resetViews(); loadIfStale(); };
   // Sidebar / dock navigation by page name

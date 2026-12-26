@@ -1,5 +1,3 @@
-// Lightweight observability middleware: W3C traceparent/request-id correlation,
-// sliding-window P50/P95/P99 latency tracking, structured access logs, and API request timeouts.
 import { randomBytes } from 'node:crypto';
 import { logger } from '../utils/logger.js';
 

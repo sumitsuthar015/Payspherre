@@ -1,6 +1,3 @@
-// Independent Demo Bank Node (one isolated instance per bankCode: SAHY, KONK, NILA).
-// Owns: PIN verification + lockout, account status/balance checks, bank-scoped double-entry ledger
-// using SWITCH_SETTLEMENT inter-bank clearing accounts.
 import bcrypt from 'bcryptjs';
 import mongoose from 'mongoose';
 import { Account, JournalEntry, Ledger, UpiProfile } from '../../models/index.js';

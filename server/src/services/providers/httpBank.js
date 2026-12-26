@@ -1,5 +1,3 @@
-// External HTTP bank/PSP rail adapter (activated with BANK_PROVIDER=http).
-// Sends HMAC-signed JSON requests with Idempotency-Key and handles 202 Accepted (PENDING) responses.
 import { HttpError } from '../../middleware/auth.js';
 import { RESPONSE_CODES, signBankWebhook } from '../../utils/bankProtocol.js';
 

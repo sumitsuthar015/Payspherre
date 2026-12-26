@@ -1,9 +1,4 @@
 /* global __APP_BUILD_ID__ */
-// Unified PWA lifecycle:
-// - Captures beforeinstallprompt + detects standalone / iOS install state
-// - Live offline / back-online indicator + dispatches `paysphere:online`
-// - Smart auto-update: applies new Service Worker automatically when idle, or prompts safely during active payments/PIN entry
-// - Manual `checkForUpdatesNow()` using /version.json
 
 const UPDATE_INTERVAL_MS = 15 * 60 * 1000;
 const RELOAD_GUARD_KEY = 'ps-sw-last-reload';

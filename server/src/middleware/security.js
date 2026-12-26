@@ -11,14 +11,6 @@ export function originCheck(req, res, next) {
   if (list.length === 0 || !origin || ['GET', 'HEAD', 'OPTIONS'].includes(req.method) || list.includes(origin)) return next();
   res.status(403).json({ error: 'Origin not allowed' });
 }
-
-// Keeps the two apps apart when they live on different addresses.
-// STAFF_HOST    e.g. bank.example.com : the only address that may use /api/admin (employees and managers)
-// CUSTOMER_HOST e.g. pay.example.com  : the only address that may use /api/upi and /api/bank (customers)
-// Leave both empty in development. nginx must pass the original Host header (proxy_set_header Host $host).
-// The address is read from the Host header (nginx on one domain) or from the Origin header
-// (frontend on its own address, API somewhere else, e.g. Cloudflare Pages + Render).
-// This is an extra fence: the real protection is that staff routes need a staff login token.
 export function hostGate(envName) {
   return (req, res, next) => {
     const allowed = (process.env[envName] || '').split(',').map((h) => h.trim().toLowerCase()).filter(Boolean);
